@@ -67,11 +67,12 @@
     <div class="workspace-body">
       <aside id="drawer" class="drawer" aria-label="Posts">
         <div class="drawer-head">
+          <div id="workspace-switcher" class="workspace-switcher" role="group" aria-label="Switch workspace" hidden></div>
           <button id="btn-new-post" class="new-post-btn" type="button">
-            <span>+ New post</span>
+            <span id="new-post-btn-label">+ New post</span>
           </button>
           <input id="drawer-search" class="drawer-search" type="search" placeholder="Filter posts…" aria-label="Filter posts">
-          <div class="drawer-filters" role="group" aria-label="Filter by status">
+          <div id="drawer-filters" class="drawer-filters" role="group" aria-label="Filter by status">
             <button type="button" class="filter-pill is-active" data-filter="all">All</button>
             <button type="button" class="filter-pill" data-filter="draft">Drafts</button>
             <button type="button" class="filter-pill" data-filter="published">Published</button>
@@ -87,6 +88,11 @@
 
       <main class="split-view">
         <section id="editor-pane" class="editor-pane" aria-label="Markdown editor">
+          <div id="drop-overlay" class="drop-overlay" aria-hidden="true">
+            <div class="drop-overlay-card">Drop image to insert</div>
+          </div>
+          <input id="image-file-input" type="file" accept="image/png,image/jpeg,image/webp,image/gif,image/svg+xml,image/avif" multiple hidden>
+
           <div id="empty-state" class="empty-state" hidden>
             <h1>A quiet room for writing.</h1>
             <p>Create your first draft or open the posts drawer to continue writing.</p>
@@ -122,7 +128,7 @@
                         <input id="field-date" class="meta-date" type="date" aria-label="Publication date">
                       </label>
 
-                      <div class="status-toggle" role="group" aria-label="Publication status">
+                      <div id="status-toggle" class="status-toggle" role="group" aria-label="Publication status">
                         <button id="status-draft" type="button" class="status-opt" data-draft="true">Draft</button>
                         <button id="status-published" type="button" class="status-opt" data-draft="false">Published</button>
                       </div>
@@ -171,6 +177,7 @@
                 <button type="button" class="fmt-btn" data-fmt="quote" title="Blockquote (>)">Quote</button>
                 <button type="button" class="fmt-btn" data-fmt="list" title="Bullet list (-)">List</button>
                 <button type="button" class="fmt-btn" data-fmt="code" title="Inline code (`)">Code</button>
+                <button type="button" class="fmt-btn" data-fmt="image" title="Insert image (or drag &amp; drop / paste)">Image</button>
               </div>
               <div id="word-stats" class="word-stats">0 words</div>
             </footer>
@@ -225,12 +232,12 @@
     <form method="dialog" id="new-post-form" class="modal-form">
       <label class="modal-field">
         <span>Title</span>
-        <input id="new-post-input" type="text" placeholder="e.g. Notes on calm software" autocomplete="off" autofocus required>
+        <input id="new-post-input" type="text" placeholder="e.g. Notes on calm software" autocomplete="off" autofocus>
       </label>
       <p id="new-post-slug-preview" class="slug-preview">content/posts/untitled.md</p>
       <div class="modal-actions">
         <button id="btn-cancel-new" type="button" class="secondary-btn">Cancel</button>
-        <button type="submit" value="create" class="primary-btn">Create draft</button>
+        <button id="btn-submit-new" type="submit" value="create" class="primary-btn">Create draft</button>
       </div>
     </form>
   </dialog>

@@ -7,6 +7,9 @@ const STORAGE = {
 };
 
 const state = {
+  workspaceName: 'blog',
+  workspaceMode: 'hugo',
+  workspaces: [],
   posts: [],
   currentPost: null,
   tags: [],
@@ -31,12 +34,16 @@ const els = {
   btnTypewriter: document.getElementById('btn-typewriter'),
   btnFocus: document.getElementById('btn-focus'),
   btnTheme: document.getElementById('btn-theme'),
+  workspaceSwitcher: document.getElementById('workspace-switcher'),
+  newPostBtnLabel: document.getElementById('new-post-btn-label'),
   drawerSearch: document.getElementById('drawer-search'),
   drawerFilters: document.querySelectorAll('.filter-pill'),
   postList: document.getElementById('post-list'),
   workspaceSitePath: document.getElementById('workspace-site-path'),
   btnNewPost: document.getElementById('btn-new-post'),
   btnEmptyNew: document.getElementById('btn-empty-new'),
+  editorPane: document.getElementById('editor-pane'),
+  imageFileInput: document.getElementById('image-file-input'),
   emptyState: document.getElementById('empty-state'),
   editorDoc: document.getElementById('editor-document'),
   editorScroll: document.getElementById('editor-scroll'),
@@ -60,8 +67,10 @@ const els = {
   splitDivider: document.getElementById('split-divider'),
   previewFrame: document.getElementById('preview-frame'),
   newPostDialog: document.getElementById('new-post-dialog'),
+  newPostTitleHeading: document.getElementById('new-post-title'),
   newPostInput: document.getElementById('new-post-input'),
   newPostSlugPreview: document.getElementById('new-post-slug-preview'),
+  newPostSubmitBtn: document.getElementById('btn-submit-new'),
   deletePostDialog: document.getElementById('delete-post-dialog'),
   deletePostMessage: document.getElementById('delete-post-message'),
 };
@@ -144,13 +153,77 @@ async function api(path, options = {}) {
   return data;
 }
 
-// ---------- Posts loading & drawer ----------
+// ---------- Posts loading, workspaces & drawer ----------
+
+function lastSlugKey() {
+  return `${STORAGE.lastSlug}.${state.workspaceName}`;
+}
+
+function applyWorkspaceMeta(info) {
+  state.workspaceName = info.workspaceName || 'blog';
+  state.workspaceMode = info.workspaceMode || 'hugo';
+  state.workspaces = Array.isArray(info.workspaces) ? info.workspaces : [];
+
+  const isMarkdown = state.workspaceMode === 'markdown';
+  els.app.classList.toggle('mode-markdown', isMarkdown);
+  els.newPostBtnLabel.textContent = isMarkdown ? '+ New entry' : '+ New post';
+  els.drawerSearch.placeholder = isMarkdown ? 'Filter entries…' : 'Filter posts…';
+  els.workspaceSitePath.textContent = info.sitePath || '';
+  els.workspaceSitePath.title = info.sitePath || '';
+
+  renderWorkspaceSwitcher();
+}
+
+function renderWorkspaceSwitcher() {
+  if (state.workspaces.length <= 1) {
+    els.workspaceSwitcher.hidden = true;
+    els.workspaceSwitcher.replaceChildren();
+    return;
+  }
+
+  els.workspaceSwitcher.hidden = false;
+  els.workspaceSwitcher.replaceChildren();
+  for (const ws of state.workspaces) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'workspace-tab';
+    if (ws.active) btn.classList.add('is-active');
+    btn.textContent = ws.name;
+    btn.title = `${ws.name} (${ws.mode}) — ${ws.path}`;
+    btn.setAttribute('aria-pressed', String(Boolean(ws.active)));
+    btn.addEventListener('click', () => {
+      if (!ws.active) switchWorkspace(ws.name);
+    });
+    els.workspaceSwitcher.appendChild(btn);
+  }
+}
+
+async function switchWorkspace(name) {
+  if (state.dirty) {
+    await flushSave();
+  }
+  setSaveStatus(`Switching to ${name}…`);
+  try {
+    const info = await api('/api/workspaces/active', {
+      method: 'POST',
+      body: JSON.stringify({ name }),
+    });
+    state.filterStatus = 'all';
+    state.filterQuery = '';
+    els.drawerSearch.value = '';
+    els.drawerFilters.forEach((b) => b.classList.toggle('is-active', b.dataset.filter === 'all'));
+    applyWorkspaceMeta(info);
+    await loadPosts();
+    setSaveStatus('Saved');
+  } catch (err) {
+    setSaveStatus(err.message, true);
+  }
+}
 
 async function loadMeta() {
   try {
     const info = await api('/api/meta');
-    els.workspaceSitePath.textContent = info.sitePath || '';
-    els.workspaceSitePath.title = info.sitePath || '';
+    applyWorkspaceMeta(info);
   } catch {
     // Non-critical metadata.
   }
@@ -169,7 +242,7 @@ async function loadPosts(selectSlug = null) {
   let targetSlug = selectSlug;
   if (!targetSlug) {
     try {
-      const saved = localStorage.getItem(STORAGE.lastSlug);
+      const saved = localStorage.getItem(lastSlugKey());
       if (saved && state.posts.some((p) => p.slug === saved)) {
         targetSlug = saved;
       }
@@ -212,7 +285,7 @@ async function openPost(slug) {
   setSaveStatus('Saved');
 
   try {
-    localStorage.setItem(STORAGE.lastSlug, post.slug);
+    localStorage.setItem(lastSlugKey(), post.slug);
   } catch {}
 
   els.editorScroll.scrollTop = 0;
@@ -234,9 +307,14 @@ function populateEditor(post) {
   updateWordStats();
   autoResizeFallbackAll();
 
-  const relPath = post.isBundle
-    ? `content/posts/${post.slug}/index.md`
-    : `content/posts/${post.slug}.md`;
+  let relPath;
+  if (state.workspaceMode === 'markdown') {
+    relPath = `${post.slug}.md`;
+  } else {
+    relPath = post.isBundle
+      ? `content/posts/${post.slug}/index.md`
+      : `content/posts/${post.slug}.md`;
+  }
   els.postPath.textContent = relPath;
   document.title = `${post.title || post.slug} — typewriter`;
 }
@@ -616,6 +694,61 @@ function applyFormat(kind) {
     case 'list':
       prefixCurrentLine(ta, '- ');
       break;
+    case 'image':
+      els.imageFileInput.click();
+      break;
+  }
+}
+
+// ---------- Image upload (drag & drop, clipboard paste, picker) ----------
+
+async function uploadAndInsertImages(files) {
+  if (!state.currentPost) return;
+  const images = Array.from(files || []).filter((f) => f && f.type.startsWith('image/'));
+  if (images.length === 0) return;
+
+  setSaveStatus('Uploading image…');
+  const snippets = [];
+  let lastBuildGen = 0;
+
+  for (const file of images) {
+    const form = new FormData();
+    const filename = file.name || `pasted-${Date.now()}.png`;
+    form.append('file', file, filename);
+
+    try {
+      const res = await fetch(`/api/posts/${encodeURIComponent(state.currentPost.slug)}/assets`, {
+        method: 'POST',
+        body: form,
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(data.error || `Upload failed (${res.status})`);
+      }
+      const alt = filename.replace(/\.[^.]+$/, '').replace(/[-_]+/g, ' ').trim() || 'image';
+      snippets.push(`![${alt}](${data.asset.markdownUrl})`);
+      lastBuildGen = data.buildGen || lastBuildGen;
+    } catch (err) {
+      setSaveStatus(err.message, true);
+      return;
+    }
+  }
+
+  if (snippets.length === 0) return;
+
+  const ta = els.fieldBody;
+  ta.focus();
+  const start = ta.selectionStart;
+  const end = ta.selectionEnd;
+  const before = ta.value.slice(0, start);
+  const needsLeadingNewline = before.length > 0 && !before.endsWith('\n');
+  const insertion = `${needsLeadingNewline ? '\n\n' : ''}${snippets.join('\n\n')}\n`;
+
+  ta.setRangeText(insertion, start, end, 'end');
+  ta.dispatchEvent(new Event('input', { bubbles: true }));
+  await flushSave();
+  if (lastBuildGen && state.currentPost) {
+    await refreshPreview(state.currentPost.slug, lastBuildGen);
   }
 }
 
@@ -754,9 +887,31 @@ function slugifyPreview(title) {
   return slug || 'untitled';
 }
 
+function todayISO() {
+  const now = new Date();
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
+}
+
+function updateNewPostSlugPreview() {
+  const raw = els.newPostInput.value.trim();
+  if (state.workspaceMode === 'markdown') {
+    const today = todayISO();
+    const filename = raw ? `${today}-${slugifyPreview(raw)}.md` : `${today}.md`;
+    els.newPostSlugPreview.textContent = filename;
+    return;
+  }
+  els.newPostSlugPreview.textContent = `content/posts/${slugifyPreview(raw)}.md`;
+}
+
 function openNewPostDialog() {
+  const isMarkdown = state.workspaceMode === 'markdown';
+  els.newPostTitleHeading.textContent = isMarkdown ? 'New journal entry' : 'New draft';
+  els.newPostInput.placeholder = isMarkdown ? 'Optional title (blank uses today’s date)' : 'e.g. Notes on calm software';
+  els.newPostInput.required = !isMarkdown;
+  els.newPostSubmitBtn.textContent = isMarkdown ? 'Create entry' : 'Create draft';
   els.newPostInput.value = '';
-  els.newPostSlugPreview.textContent = 'content/posts/untitled.md';
+  updateNewPostSlugPreview();
   els.newPostDialog.showModal();
 }
 
@@ -879,9 +1034,50 @@ els.formatButtons.forEach((btn) => {
   btn.addEventListener('click', () => applyFormat(btn.dataset.fmt));
 });
 
-els.newPostInput.addEventListener('input', () => {
-  els.newPostSlugPreview.textContent = `content/posts/${slugifyPreview(els.newPostInput.value)}.md`;
+els.imageFileInput.addEventListener('change', (e) => {
+  if (e.target.files?.length) {
+    uploadAndInsertImages(e.target.files);
+    e.target.value = '';
+  }
 });
+
+// Paste screenshots or copied images directly into the Markdown body.
+els.fieldBody.addEventListener('paste', (e) => {
+  const files = e.clipboardData?.files;
+  if (!files || files.length === 0) return;
+  const hasImage = Array.from(files).some((f) => f.type.startsWith('image/'));
+  if (!hasImage) return;
+  e.preventDefault();
+  uploadAndInsertImages(files);
+});
+
+// Drag-and-drop image files anywhere onto the editor pane.
+let dragDepth = 0;
+els.editorPane.addEventListener('dragenter', (e) => {
+  if (!e.dataTransfer?.types?.includes('Files')) return;
+  e.preventDefault();
+  dragDepth++;
+  els.editorPane.classList.add('is-dragover');
+});
+els.editorPane.addEventListener('dragover', (e) => {
+  if (!e.dataTransfer?.types?.includes('Files')) return;
+  e.preventDefault();
+  e.dataTransfer.dropEffect = 'copy';
+});
+els.editorPane.addEventListener('dragleave', () => {
+  if (dragDepth > 0) dragDepth--;
+  if (dragDepth === 0) els.editorPane.classList.remove('is-dragover');
+});
+els.editorPane.addEventListener('drop', (e) => {
+  e.preventDefault();
+  dragDepth = 0;
+  els.editorPane.classList.remove('is-dragover');
+  if (e.dataTransfer?.files?.length) {
+    uploadAndInsertImages(e.dataTransfer.files);
+  }
+});
+
+els.newPostInput.addEventListener('input', updateNewPostSlugPreview);
 
 document.getElementById('btn-cancel-new').addEventListener('click', () => {
   els.newPostDialog.close('cancel');
@@ -892,7 +1088,8 @@ els.newPostDialog.addEventListener('close', async () => {
   els.newPostDialog.returnValue = '';
   if (action !== 'create') return;
 
-  const title = els.newPostInput.value.trim() || 'Untitled';
+  const rawTitle = els.newPostInput.value.trim();
+  const title = rawTitle || (state.workspaceMode === 'markdown' ? '' : 'Untitled');
   try {
     const result = await api('/api/posts', {
       method: 'POST',
