@@ -10,7 +10,9 @@ import (
 	"net/http"
 	"net/http/httputil"
 	"net/url"
+	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -233,8 +235,51 @@ func (s *Server) Render(ctx context.Context, urlSlug string, waitAfterGen uint64
 
 // ProxyHandler returns an http.Handler that proxies /site/* requests to the
 // local Hugo server so PaperMod stylesheets, fonts, and post images load offline.
+// Freshly uploaded images under static/ are also served straight from disk so
+// live previews never hit a 404 while Hugo's watcher is still catching up.
 func (s *Server) ProxyHandler() http.Handler {
-	return http.StripPrefix(AssetPrefix, s.proxy)
+	return http.StripPrefix(AssetPrefix, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if diskPath, ok := s.resolveLocalImageAsset(r.URL.Path); ok {
+			w.Header().Set("Cache-Control", "no-store")
+			http.ServeFile(w, r, diskPath)
+			return
+		}
+		s.proxy.ServeHTTP(w, r)
+	}))
+}
+
+func (s *Server) resolveLocalImageAsset(reqPath string) (string, bool) {
+	cleaned := path.Clean("/" + reqPath)
+	ext := strings.ToLower(path.Ext(cleaned))
+	switch ext {
+	case ".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".avif":
+	default:
+		return "", false
+	}
+
+	for _, seg := range strings.Split(cleaned, "/") {
+		if strings.HasPrefix(seg, ".") && seg != "" {
+			return "", false
+		}
+	}
+
+	// Check <siteDir>/static/<cleaned> (e.g. /images/posts/slug/screenshot.png).
+	rel := strings.TrimPrefix(cleaned, "/")
+	staticCandidate := filepath.Join(s.siteDir, "static", filepath.FromSlash(rel))
+	if info, err := os.Stat(staticCandidate); err == nil && !info.IsDir() {
+		return staticCandidate, true
+	}
+
+	// Check page bundle assets under <siteDir>/content/<section>/<slug>/<file>.
+	if strings.HasPrefix(cleaned, s.urlPrefix+"/") {
+		bundleRel := strings.TrimPrefix(cleaned, "/")
+		contentCandidate := filepath.Join(s.siteDir, "content", filepath.FromSlash(bundleRel))
+		if info, err := os.Stat(contentCandidate); err == nil && !info.IsDir() {
+			return contentCandidate, true
+		}
+	}
+
+	return "", false
 }
 
 // Close gracefully stops the supervised Hugo server and its process group.

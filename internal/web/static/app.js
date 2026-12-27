@@ -817,18 +817,74 @@ function applyFormat(kind) {
 
 // ---------- Image upload (drag & drop, clipboard paste, picker) ----------
 
+const MIME_TO_EXT = {
+  'image/png': '.png',
+  'image/jpeg': '.jpg',
+  'image/jpg': '.jpg',
+  'image/gif': '.gif',
+  'image/webp': '.webp',
+  'image/svg+xml': '.svg',
+  'image/avif': '.avif',
+};
+
+const IMAGE_EXT_RE = /\.(png|jpe?g|gif|webp|svg|avif)$/i;
+
+function isImageFile(file) {
+  if (!file) return false;
+  if (file.type && file.type.startsWith('image/')) return true;
+  return Boolean(file.name && IMAGE_EXT_RE.test(file.name));
+}
+
+function normaliseUploadFilename(file, index) {
+  const extFromMime = MIME_TO_EXT[file.type] || '.png';
+  const rawName = (file.name || '').trim();
+  if (!rawName) {
+    return `screenshot-${Date.now()}-${index + 1}${extFromMime}`;
+  }
+  if (IMAGE_EXT_RE.test(rawName)) {
+    return rawName;
+  }
+  return `${rawName}${extFromMime}`;
+}
+
+function extractClipboardImages(clipboardData) {
+  if (!clipboardData) return [];
+  const found = [];
+
+  if (clipboardData.items && clipboardData.items.length > 0) {
+    for (const item of Array.from(clipboardData.items)) {
+      if (item.kind === 'file' && item.type && item.type.startsWith('image/')) {
+        const file = item.getAsFile();
+        if (file) found.push(file);
+      }
+    }
+  }
+
+  if (found.length === 0 && clipboardData.files && clipboardData.files.length > 0) {
+    for (const file of Array.from(clipboardData.files)) {
+      if (isImageFile(file)) found.push(file);
+    }
+  }
+
+  return found;
+}
+
 async function uploadAndInsertImages(files) {
-  if (!state.currentPost) return;
-  const images = Array.from(files || []).filter((f) => f && f.type.startsWith('image/'));
+  if (!state.currentPost) {
+    setSaveStatus('Create or open a post first', true);
+    return;
+  }
+  const images = Array.from(files || []).filter(isImageFile);
   if (images.length === 0) return;
 
   setSaveStatus('Uploading image…');
   const snippets = [];
   let lastBuildGen = 0;
 
-  for (const file of images) {
+  for (let i = 0; i < images.length; i++) {
+    const file = images[i];
     const form = new FormData();
-    const filename = file.name || `pasted-${Date.now()}.png`;
+    const filename = normaliseUploadFilename(file, i);
     form.append('file', file, filename);
 
     try {
@@ -863,7 +919,7 @@ async function uploadAndInsertImages(files) {
   ta.dispatchEvent(new Event('input', { bubbles: true }));
   await flushSave();
   if (lastBuildGen && state.currentPost) {
-    await refreshPreview(state.currentPost.slug, lastBuildGen);
+    refreshPreview(state.currentPost.slug, lastBuildGen, state.editVersion);
   }
 }
 
@@ -1174,14 +1230,13 @@ els.imageFileInput.addEventListener('change', (e) => {
   }
 });
 
-// Paste screenshots or copied images directly into the Markdown body.
-els.fieldBody.addEventListener('paste', (e) => {
-  const files = e.clipboardData?.files;
-  if (!files || files.length === 0) return;
-  const hasImage = Array.from(files).some((f) => f.type.startsWith('image/'));
-  if (!hasImage) return;
+// Paste screenshots or copied images anywhere in the writing room.
+document.addEventListener('paste', (e) => {
+  if (els.newPostDialog.open || els.deletePostDialog.open) return;
+  const images = extractClipboardImages(e.clipboardData);
+  if (images.length === 0) return;
   e.preventDefault();
-  uploadAndInsertImages(files);
+  uploadAndInsertImages(images);
 });
 
 // Drag-and-drop image files anywhere onto the editor pane.

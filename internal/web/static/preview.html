@@ -144,6 +144,19 @@
       }
     }
 
+    function retryBrokenImages() {
+      for (const img of mount.querySelectorAll('img')) {
+        if (img.complete && img.naturalWidth === 0 && !img.dataset.retried) {
+          img.dataset.retried = '1';
+          const src = img.getAttribute('src');
+          if (src) {
+            const sep = src.includes('?') ? '&' : '?';
+            img.src = `${src}${sep}_r=${Date.now()}`;
+          }
+        }
+      }
+    }
+
     window.typewriterPreview = {
       setTheme,
       apply({ articleHtml, stylesheets, inlineCss, theme }) {
@@ -152,6 +165,7 @@
           syncStylesheets(stylesheets);
           syncInlineCSS(inlineCss);
           morphChildren(mount, articleHtml || '<div class="typewriter-preview-empty">No content yet.</div>');
+          retryBrokenImages();
         });
       },
       patchLive({ title, description, contentHtml }) {
