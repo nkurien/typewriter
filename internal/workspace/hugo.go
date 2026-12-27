@@ -12,22 +12,46 @@ import (
 	"unicode"
 )
 
-// HugoWorkspace implements Workspace over a Hugo site's content/posts directory.
-// It supports both flat Markdown files (content/posts/slug.md) and page bundles
-// (content/posts/slug/index.md), keeping slugs immutable after creation.
+// HugoWorkspace implements Workspace over a Hugo site's content directory
+// (default content/posts). It supports both flat Markdown files and page
+// bundles, keeping slugs immutable after creation.
 type HugoWorkspace struct {
-	siteDir  string
-	postsDir string
-	now      func() time.Time
+	siteDir    string
+	contentDir string
+	postsDir   string
+	urlPrefix  string
+	now        func() time.Time
 }
 
-// NewHugoWorkspace creates a Workspace rooted at a Hugo site directory.
+// NewHugoWorkspace creates a Workspace rooted at a Hugo site's content/posts.
 func NewHugoWorkspace(siteDir string) *HugoWorkspace {
-	return &HugoWorkspace{
-		siteDir:  siteDir,
-		postsDir: filepath.Join(siteDir, "content", "posts"),
-		now:      time.Now,
+	return NewHugoWorkspaceWithOptions(siteDir, "content/posts", "/posts")
+}
+
+// NewHugoWorkspaceWithOptions creates a Workspace with custom contentDir
+// (e.g. "content/blog") and urlPrefix (e.g. "/blog").
+func NewHugoWorkspaceWithOptions(siteDir, contentDir, urlPrefix string) *HugoWorkspace {
+	if contentDir == "" {
+		contentDir = "content/posts"
 	}
+	contentDir = filepath.ToSlash(strings.Trim(contentDir, "/"))
+	if urlPrefix == "" {
+		urlPrefix = "/" + filepath.Base(contentDir)
+	}
+	urlPrefix = "/" + strings.Trim(urlPrefix, "/")
+
+	return &HugoWorkspace{
+		siteDir:    siteDir,
+		contentDir: contentDir,
+		postsDir:   filepath.Join(siteDir, filepath.FromSlash(contentDir)),
+		urlPrefix:  urlPrefix,
+		now:        time.Now,
+	}
+}
+
+// ContentDir returns the configured relative content directory (e.g. "content/posts").
+func (w *HugoWorkspace) ContentDir() string {
+	return w.contentDir
 }
 
 // SiteDir returns the configured Hugo site root directory.
@@ -162,11 +186,14 @@ func (w *HugoWorkspace) Save(_ context.Context, slug string, update PostUpdate) 
 		return Post{}, fmt.Errorf("read post %q: %w", slug, err)
 	}
 
-	existingFM, _, _ := SplitDocument(string(rawBytes))
+	existingFM, format, _ := SplitDocumentWithFormat(string(rawBytes))
+	if format == FormatNone {
+		format = FormatYAML
+	}
 
 	var nextFM string
 	if update.UseRawYAML {
-		if err := ValidateRawFrontmatter(update.RawFrontmatter); err != nil {
+		if err := ValidateRawFrontmatterWithFormat(update.RawFrontmatter, format); err != nil {
 			return Post{}, err
 		}
 		nextFM = update.RawFrontmatter
@@ -178,13 +205,13 @@ func (w *HugoWorkspace) Save(_ context.Context, slug string, update PostUpdate) 
 			Tags:        update.Tags,
 			Description: update.Description,
 		}
-		nextFM, err = UpdateFrontmatter(existingFM, meta)
+		nextFM, err = UpdateFrontmatterWithFormat(existingFM, format, meta)
 		if err != nil {
 			return Post{}, err
 		}
 	}
 
-	content := FormatDocument(nextFM, update.Body)
+	content := FormatDocumentWithStyle(format, nextFM, update.Body)
 	if err := writeFileAtomic(filePath, []byte(content)); err != nil {
 		return Post{}, err
 	}
@@ -233,10 +260,11 @@ func (w *HugoWorkspace) SaveAsset(_ context.Context, slug, filename string, data
 		previewURL  string
 	)
 
+	section := filepath.Base(w.contentDir)
 	if isBundle {
 		targetDir = filepath.Dir(filePath)
 	} else {
-		targetDir = filepath.Join(w.siteDir, "static", "images", "posts", slug)
+		targetDir = filepath.Join(w.siteDir, "static", "images", section, slug)
 	}
 
 	if err := os.MkdirAll(targetDir, 0o755); err != nil {
@@ -254,10 +282,10 @@ func (w *HugoWorkspace) SaveAsset(_ context.Context, slug, filename string, data
 
 	if isBundle {
 		markdownURL = uniqueName
-		previewURL = "/site/posts/" + post.URLSlug + "/" + uniqueName
+		previewURL = "/site" + w.urlPrefix + "/" + post.URLSlug + "/" + uniqueName
 	} else {
-		markdownURL = "/images/posts/" + slug + "/" + uniqueName
-		previewURL = "/site/images/posts/" + slug + "/" + uniqueName
+		markdownURL = "/images/" + section + "/" + slug + "/" + uniqueName
+		previewURL = "/site/images/" + section + "/" + slug + "/" + uniqueName
 	}
 
 	return SavedAsset{
@@ -366,8 +394,8 @@ func readPostFile(slug, filePath string, isBundle bool) (Post, error) {
 		return Post{}, fmt.Errorf("read post %q: %w", slug, err)
 	}
 
-	fm, _, body := SplitDocument(string(rawBytes))
-	meta, err := ParseMetadata(fm)
+	fm, format, body := SplitDocumentWithFormat(string(rawBytes))
+	meta, err := ParseMetadataWithFormat(fm, format)
 	if err != nil {
 		return Post{}, err
 	}

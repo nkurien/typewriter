@@ -137,11 +137,14 @@ func (w *MarkdownWorkspace) Save(_ context.Context, slug string, update PostUpda
 		return Post{}, fmt.Errorf("read entry %q: %w", slug, err)
 	}
 
-	existingFM, _, _ := SplitDocument(string(rawBytes))
+	existingFM, format, _ := SplitDocumentWithFormat(string(rawBytes))
+	if format == FormatNone {
+		format = FormatYAML
+	}
 
 	var nextFM string
 	if update.UseRawYAML {
-		if err := ValidateRawFrontmatter(update.RawFrontmatter); err != nil {
+		if err := ValidateRawFrontmatterWithFormat(update.RawFrontmatter, format); err != nil {
 			return Post{}, err
 		}
 		nextFM = update.RawFrontmatter
@@ -153,13 +156,13 @@ func (w *MarkdownWorkspace) Save(_ context.Context, slug string, update PostUpda
 			Tags:        update.Tags,
 			Description: update.Description,
 		}
-		nextFM, err = UpdateFrontmatter(existingFM, meta)
+		nextFM, err = UpdateFrontmatterWithFormat(existingFM, format, meta)
 		if err != nil {
 			return Post{}, err
 		}
 	}
 
-	content := FormatDocument(nextFM, update.Body)
+	content := FormatDocumentWithStyle(format, nextFM, update.Body)
 	if err := writeFileAtomic(filePath, []byte(content)); err != nil {
 		return Post{}, err
 	}

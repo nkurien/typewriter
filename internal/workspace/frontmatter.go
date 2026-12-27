@@ -18,42 +18,77 @@ type Metadata struct {
 	URLSlug     string // Read-only from frontmatter `slug` if present
 }
 
-// SplitDocument separates YAML frontmatter (delimited by ---) from the Markdown body.
+// FrontmatterFormat identifies the frontmatter syntax used by a Markdown file.
+type FrontmatterFormat string
+
+const (
+	FormatNone FrontmatterFormat = ""
+	FormatYAML FrontmatterFormat = "yaml"
+	FormatTOML FrontmatterFormat = "toml"
+)
+
+// SplitDocument separates YAML or TOML frontmatter from the Markdown body.
 func SplitDocument(raw string) (frontmatter string, hasFrontmatter bool, body string) {
+	fm, format, b := SplitDocumentWithFormat(raw)
+	return fm, format != FormatNone, b
+}
+
+// SplitDocumentWithFormat separates YAML (---) or TOML (+++) frontmatter from
+// the Markdown body and reports which format was detected.
+func SplitDocumentWithFormat(raw string) (frontmatter string, format FrontmatterFormat, body string) {
 	normalised := strings.ReplaceAll(raw, "\r\n", "\n")
 
-	if !strings.HasPrefix(normalised, "---\n") && normalised != "---" {
-		return "", false, normalised
+	var delim string
+	switch {
+	case strings.HasPrefix(normalised, "---\n") || normalised == "---":
+		delim = "---"
+		format = FormatYAML
+	case strings.HasPrefix(normalised, "+++\n") || normalised == "+++":
+		delim = "+++"
+		format = FormatTOML
+	default:
+		return "", FormatNone, normalised
 	}
 
-	rest := strings.TrimPrefix(normalised, "---\n")
+	rest := strings.TrimPrefix(normalised, delim+"\n")
 	lines := strings.Split(rest, "\n")
 
 	for i, line := range lines {
-		if strings.TrimRight(line, " \t") == "---" {
+		if strings.TrimRight(line, " \t") == delim {
 			fm := strings.Join(lines[:i], "\n")
 			if fm != "" {
 				fm += "\n"
 			}
 			bodyLines := lines[i+1:]
-			// Strip a single blank separator line right after closing --- so
-			// the editor starts cleanly on the first line of prose.
+			// Strip a single blank separator line right after the closing delimiter
+			// so the editor starts on the first line of prose.
 			if len(bodyLines) > 0 && bodyLines[0] == "" {
 				bodyLines = bodyLines[1:]
 			}
-			return fm, true, strings.Join(bodyLines, "\n")
+			return fm, format, strings.Join(bodyLines, "\n")
 		}
 	}
 
-	// Opening --- without a closing delimiter: treat as plain body.
-	return "", false, normalised
+	// Opening delimiter without a closing delimiter: treat as plain body.
+	return "", FormatNone, normalised
 }
 
 // FormatDocument combines YAML frontmatter and Markdown body back into a file.
 func FormatDocument(frontmatterYAML, body string) string {
+	return FormatDocumentWithStyle(FormatYAML, frontmatterYAML, body)
+}
+
+// FormatDocumentWithStyle combines frontmatter and body using the matching
+// delimiter (+++ for TOML, --- for YAML).
+func FormatDocumentWithStyle(format FrontmatterFormat, frontmatterText, body string) string {
+	delim := "---"
+	if format == FormatTOML {
+		delim = "+++"
+	}
 	var b strings.Builder
-	b.WriteString("---\n")
-	fm := strings.ReplaceAll(frontmatterYAML, "\r\n", "\n")
+	b.WriteString(delim)
+	b.WriteByte('\n')
+	fm := strings.ReplaceAll(frontmatterText, "\r\n", "\n")
 	fm = strings.TrimLeft(fm, "\n")
 	if fm != "" {
 		b.WriteString(fm)
@@ -61,7 +96,8 @@ func FormatDocument(frontmatterYAML, body string) string {
 			b.WriteByte('\n')
 		}
 	}
-	b.WriteString("---\n")
+	b.WriteString(delim)
+	b.WriteByte('\n')
 
 	cleanBody := strings.ReplaceAll(body, "\r\n", "\n")
 	if cleanBody != "" {
@@ -72,6 +108,30 @@ func FormatDocument(frontmatterYAML, body string) string {
 		}
 	}
 	return b.String()
+}
+
+// ParseMetadataWithFormat parses YAML or TOML frontmatter into Metadata.
+func ParseMetadataWithFormat(frontmatterText string, format FrontmatterFormat) (Metadata, error) {
+	if format == FormatTOML {
+		return ParseTOMLMetadata(frontmatterText)
+	}
+	return ParseMetadata(frontmatterText)
+}
+
+// UpdateFrontmatterWithFormat updates standard fields in YAML or TOML frontmatter.
+func UpdateFrontmatterWithFormat(existingFM string, format FrontmatterFormat, meta Metadata) (string, error) {
+	if format == FormatTOML {
+		return UpdateTOMLFrontmatter(existingFM, meta)
+	}
+	return UpdateFrontmatter(existingFM, meta)
+}
+
+// ValidateRawFrontmatterWithFormat validates user-edited raw YAML or TOML frontmatter.
+func ValidateRawFrontmatterWithFormat(rawFM string, format FrontmatterFormat) error {
+	if format == FormatTOML {
+		return ValidateRawTOMLFrontmatter(rawFM)
+	}
+	return ValidateRawFrontmatter(rawFM)
 }
 
 // ParseMetadata extracts the standard PaperMod fields from YAML frontmatter.
