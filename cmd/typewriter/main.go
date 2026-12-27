@@ -15,11 +15,11 @@ import (
 	"syscall"
 	"time"
 
-	"typewriter/internal/config"
-	"typewriter/internal/hugo"
-	"typewriter/internal/server"
-	"typewriter/internal/web"
-	"typewriter/internal/workspace"
+	"github.com/nkurien/typewriter/internal/config"
+	"github.com/nkurien/typewriter/internal/hugo"
+	"github.com/nkurien/typewriter/internal/server"
+	"github.com/nkurien/typewriter/internal/web"
+	"github.com/nkurien/typewriter/internal/workspace"
 )
 
 func main() {

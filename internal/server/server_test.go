@@ -12,8 +12,8 @@ import (
 	"testing"
 	"testing/fstest"
 
-	"typewriter/internal/hugo"
-	"typewriter/internal/workspace"
+	"github.com/nkurien/typewriter/internal/hugo"
+	"github.com/nkurien/typewriter/internal/workspace"
 )
 
 type fakeRenderer struct {

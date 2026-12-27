@@ -1,4 +1,4 @@
-module typewriter
+module github.com/nkurien/typewriter
 
 go 1.27.5
 

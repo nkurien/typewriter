@@ -9,8 +9,8 @@ import (
 	"net/http"
 	"strconv"
 
-	"typewriter/internal/hugo"
-	"typewriter/internal/workspace"
+	"github.com/nkurien/typewriter/internal/hugo"
+	"github.com/nkurien/typewriter/internal/workspace"
 )
 
 // Renderer abstracts post preview rendering and static site asset proxying.
