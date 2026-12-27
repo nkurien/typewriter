@@ -3,7 +3,6 @@ package hugo
 import (
 	"bufio"
 	"context"
-	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -17,10 +16,12 @@ import (
 	"sync"
 	"syscall"
 	"time"
+
+	"github.com/nkurien/typewriter/internal/preview"
 )
 
-// ErrPreviewNotFound is returned when Hugo returns 404 for a post URL.
-var ErrPreviewNotFound = errors.New("preview page not found in Hugo")
+// AssetPrefix is the URL prefix under which proxied site assets are served.
+const AssetPrefix = "/site"
 
 // Server supervises a local `hugo server -D` child process on an ephemeral port,
 // tracks live rebuild generations, extracts post preview HTML, and proxies assets.
@@ -184,7 +185,7 @@ func (s *Server) WaitForRebuild(ctx context.Context, afterGen uint64, timeout ti
 
 // Render fetches the rendered post from Hugo and extracts PaperMod's article HTML.
 // When waitAfterGen > 0, it briefly waits for Hugo to finish rebuilding after a save.
-func (s *Server) Render(ctx context.Context, urlSlug string, waitAfterGen uint64) (Preview, error) {
+func (s *Server) Render(ctx context.Context, urlSlug string, waitAfterGen uint64) (preview.Preview, error) {
 	if waitAfterGen > 0 {
 		s.WaitForRebuild(ctx, waitAfterGen, 1500*time.Millisecond)
 	}
@@ -196,15 +197,15 @@ func (s *Server) Render(ctx context.Context, urlSlug string, waitAfterGen uint64
 	// Retry briefly on 404 before reporting not found.
 	deadline := time.Now().Add(900 * time.Millisecond)
 	for attempt := 0; ; attempt++ {
-		preview, status, err := s.fetchAndExtract(ctx, reqURL, pagePath)
+		result, status, err := s.fetchAndExtract(ctx, reqURL, pagePath)
 		if err == nil {
-			return preview, nil
+			return result, nil
 		}
 		if status != http.StatusNotFound || time.Now().After(deadline) {
 			if status == http.StatusNotFound {
-				return Preview{}, ErrPreviewNotFound
+				return preview.Preview{}, preview.ErrNotFound
 			}
-			return Preview{}, err
+			return preview.Preview{}, err
 		}
 
 		gen := s.BuildGeneration()
@@ -216,15 +217,15 @@ func (s *Server) Render(ctx context.Context, urlSlug string, waitAfterGen uint64
 		select {
 		case <-time.After(wait):
 		case <-ctx.Done():
-			return Preview{}, ctx.Err()
+			return preview.Preview{}, ctx.Err()
 		}
 	}
 }
 
-// ProxyHandler returns an http.Handler that proxies /hugo/* requests to the
+// ProxyHandler returns an http.Handler that proxies /site/* requests to the
 // local Hugo server so PaperMod stylesheets, fonts, and post images load offline.
 func (s *Server) ProxyHandler() http.Handler {
-	return http.StripPrefix("/hugo", s.proxy)
+	return http.StripPrefix(AssetPrefix, s.proxy)
 }
 
 // Close gracefully stops the supervised Hugo server and its process group.
@@ -247,27 +248,27 @@ func (s *Server) Close() error {
 	return nil
 }
 
-func (s *Server) fetchAndExtract(ctx context.Context, reqURL, pagePath string) (Preview, int, error) {
+func (s *Server) fetchAndExtract(ctx context.Context, reqURL, pagePath string) (preview.Preview, int, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, reqURL, nil)
 	if err != nil {
-		return Preview{}, 0, err
+		return preview.Preview{}, 0, err
 	}
 	resp, err := s.httpClient.Do(req)
 	if err != nil {
-		return Preview{}, 0, fmt.Errorf("fetch hugo preview: %w", err)
+		return preview.Preview{}, 0, fmt.Errorf("fetch hugo preview: %w", err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 
 	if resp.StatusCode != http.StatusOK {
 		_, _ = io.Copy(io.Discard, resp.Body)
-		return Preview{}, resp.StatusCode, fmt.Errorf("hugo returned status %d for %s", resp.StatusCode, pagePath)
+		return preview.Preview{}, resp.StatusCode, fmt.Errorf("hugo returned status %d for %s", resp.StatusCode, pagePath)
 	}
 
-	preview, err := ExtractPreview(resp.Body, pagePath, s.baseURL, "/hugo")
+	result, err := ExtractPreview(resp.Body, pagePath, s.baseURL, AssetPrefix)
 	if err != nil {
-		return Preview{}, resp.StatusCode, err
+		return preview.Preview{}, resp.StatusCode, err
 	}
-	return preview, resp.StatusCode, nil
+	return result, resp.StatusCode, nil
 }
 
 func (s *Server) waitUntilReady(ctx context.Context, timeout time.Duration) error {

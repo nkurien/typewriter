@@ -10,29 +10,22 @@ import (
 	"strings"
 
 	"golang.org/x/net/html"
+
+	"github.com/nkurien/typewriter/internal/preview"
 )
 
 // ErrArticleNotFound is returned when Hugo's rendered page does not contain
 // a PaperMod <article class="post-single"> (or fallback <main>) element.
 var ErrArticleNotFound = errors.New("article element not found in rendered HTML")
 
-// Preview contains the extracted post article HTML and stylesheets needed to
-// render a PaperMod post inside typewriter's isolated preview frame.
-type Preview struct {
-	ArticleHTML string   `json:"articleHtml"`
-	Stylesheets []string `json:"stylesheets"`
-	InlineCSS   []string `json:"inlineCss"`
-	Title       string   `json:"title"`
-}
-
 // ExtractPreview parses a full Hugo HTML document, extracts <article class="post-single">
 // (falling back to <main>), collects stylesheet links and inline <style> blocks,
 // strips <script> elements from the article, and rewrites local asset URLs under
-// proxyPrefix (e.g. "/hugo").
-func ExtractPreview(r io.Reader, pagePath, hugoBaseURL, proxyPrefix string) (Preview, error) {
+// proxyPrefix (e.g. "/site").
+func ExtractPreview(r io.Reader, pagePath, hugoBaseURL, proxyPrefix string) (preview.Preview, error) {
 	doc, err := html.Parse(r)
 	if err != nil {
-		return Preview{}, fmt.Errorf("parse Hugo HTML: %w", err)
+		return preview.Preview{}, fmt.Errorf("parse Hugo HTML: %w", err)
 	}
 
 	proxyPrefix = strings.TrimRight(proxyPrefix, "/")
@@ -41,21 +34,21 @@ func ExtractPreview(r io.Reader, pagePath, hugoBaseURL, proxyPrefix string) (Pre
 	}
 
 	var (
-		preview       Preview
+		result        preview.Preview
 		articleNode   *html.Node
 		fallbackMain  *html.Node
 		seenStyleHref = make(map[string]struct{})
 	)
-	preview.Stylesheets = []string{}
-	preview.InlineCSS = []string{}
+	result.Stylesheets = []string{}
+	result.InlineCSS = []string{}
 
 	var walk func(*html.Node)
 	walk = func(n *html.Node) {
 		if n.Type == html.ElementNode {
 			switch n.Data {
 			case "title":
-				if preview.Title == "" && n.FirstChild != nil && n.FirstChild.Type == html.TextNode {
-					preview.Title = strings.TrimSpace(n.FirstChild.Data)
+				if result.Title == "" && n.FirstChild != nil && n.FirstChild.Type == html.TextNode {
+					result.Title = strings.TrimSpace(n.FirstChild.Data)
 				}
 			case "link":
 				if isStylesheetLink(n) {
@@ -63,13 +56,13 @@ func ExtractPreview(r io.Reader, pagePath, hugoBaseURL, proxyPrefix string) (Pre
 						rewritten := rewriteURL(href, pagePath, hugoBaseURL, proxyPrefix, false)
 						if _, dup := seenStyleHref[rewritten]; !dup {
 							seenStyleHref[rewritten] = struct{}{}
-							preview.Stylesheets = append(preview.Stylesheets, rewritten)
+							result.Stylesheets = append(result.Stylesheets, rewritten)
 						}
 					}
 				}
 			case "style":
 				if css := collectText(n); strings.TrimSpace(css) != "" {
-					preview.InlineCSS = append(preview.InlineCSS, css)
+					result.InlineCSS = append(result.InlineCSS, css)
 				}
 			case "article":
 				if articleNode == nil && hasClass(n, "post-single") {
@@ -92,18 +85,18 @@ func ExtractPreview(r io.Reader, pagePath, hugoBaseURL, proxyPrefix string) (Pre
 		target = fallbackMain
 	}
 	if target == nil {
-		return Preview{}, ErrArticleNotFound
+		return preview.Preview{}, ErrArticleNotFound
 	}
 
 	sanitizeAndRewrite(target, pagePath, hugoBaseURL, proxyPrefix)
 
 	var buf bytes.Buffer
 	if err := html.Render(&buf, target); err != nil {
-		return Preview{}, fmt.Errorf("render extracted article: %w", err)
+		return preview.Preview{}, fmt.Errorf("render extracted article: %w", err)
 	}
-	preview.ArticleHTML = buf.String()
+	result.ArticleHTML = buf.String()
 
-	return preview, nil
+	return result, nil
 }
 
 func sanitizeAndRewrite(root *html.Node, pagePath, hugoBaseURL, proxyPrefix string) {

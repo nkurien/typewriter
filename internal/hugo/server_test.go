@@ -77,13 +77,13 @@ First version of the prose.
 	if !strings.Contains(preview.ArticleHTML, "First version of the prose.") {
 		t.Errorf("expected initial prose in ArticleHTML:\n%s", preview.ArticleHTML)
 	}
-	if len(preview.Stylesheets) != 1 || preview.Stylesheets[0] != "/hugo/css/site.css" {
+	if len(preview.Stylesheets) != 1 || preview.Stylesheets[0] != "/site/css/site.css" {
 		t.Errorf("unexpected Stylesheets: %v", preview.Stylesheets)
 	}
 
-	// Verify asset proxy serves the stylesheet through /hugo/css/site.css.
+	// Verify asset proxy serves the stylesheet through /site/css/site.css.
 	rec := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodGet, "/hugo/css/site.css", nil)
+	req := httptest.NewRequest(http.MethodGet, "/site/css/site.css", nil)
 	srv.ProxyHandler().ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "Georgia") {
 		t.Errorf("proxy status=%d body=%q", rec.Code, rec.Body.String())
