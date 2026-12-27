@@ -1,0 +1,9 @@
+# Compiled binary
+/typewriter
+
+# macOS clutter
+.DS_Store
+
+# Go test coverage artifacts
+coverage.out
+*.test
