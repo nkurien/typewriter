@@ -66,7 +66,14 @@ func TestServerAPILifecycle(t *testing.T) {
 		slog.New(slog.NewTextHandler(io.Discard, nil)),
 	)
 
-	// 1. Create a post.
+	// 1. Health endpoint responds 200 OK.
+	healthRec := httptest.NewRecorder()
+	srv.ServeHTTP(healthRec, httptest.NewRequest(http.MethodGet, "/api/health", nil))
+	if healthRec.Code != http.StatusOK || !strings.Contains(healthRec.Body.String(), `"ok":true`) {
+		t.Fatalf("GET /api/health status=%d body=%s", healthRec.Code, healthRec.Body.String())
+	}
+
+	// 2. Create a post.
 	createReq := httptest.NewRequest(http.MethodPost, "/api/posts", strings.NewReader(`{"title":"Morning Notes"}`))
 	createRec := httptest.NewRecorder()
 	srv.ServeHTTP(createRec, createReq)

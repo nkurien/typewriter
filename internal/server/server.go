@@ -92,6 +92,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) routes() {
+	s.mux.HandleFunc("GET /api/health", s.handleHealth)
 	s.mux.HandleFunc("GET /api/meta", s.handleMeta)
 	s.mux.HandleFunc("POST /api/workspaces/active", s.handleSwitchWorkspace)
 	s.mux.HandleFunc("GET /api/posts", s.handleListPosts)
@@ -112,6 +113,10 @@ func (s *Server) routes() {
 			fileServer.ServeHTTP(w, r)
 		}))
 	}
+}
+
+func (s *Server) handleHealth(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
 func (s *Server) handleMeta(w http.ResponseWriter, _ *http.Request) {

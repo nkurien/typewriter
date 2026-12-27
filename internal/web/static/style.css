@@ -126,6 +126,55 @@ body {
   color: var(--danger);
 }
 
+.disconnect-banner {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 16px;
+  font-size: 12.5px;
+  background: light-dark(#fdf2f2, #321c1e);
+  color: light-dark(#8b2626, #f3b2b2);
+  border-bottom: 1px solid light-dark(rgba(179, 58, 58, 0.22), rgba(226, 120, 120, 0.28));
+}
+
+.disconnect-banner[hidden] {
+  display: none;
+}
+
+.disconnect-msg code {
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: light-dark(rgba(139, 38, 38, 0.08), rgba(255, 255, 255, 0.09));
+}
+
+.disconnect-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.banner-btn {
+  appearance: none;
+  border: 1px solid currentColor;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 11.5px;
+  font-weight: 500;
+  padding: 3px 9px;
+  border-radius: 5px;
+  cursor: pointer;
+}
+
+.banner-btn:hover {
+  background: light-dark(rgba(139, 38, 38, 0.08), rgba(255, 255, 255, 0.09));
+}
+
 .icon-btn,
 .text-btn {
   appearance: none;

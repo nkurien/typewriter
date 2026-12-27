@@ -64,6 +64,16 @@
       </div>
     </header>
 
+    <div id="disconnect-banner" class="disconnect-banner" role="alert" hidden>
+      <span class="disconnect-msg">
+        <strong>Server disconnected.</strong> Changes are not being saved to disk. Restart <code>typewriter</code> in your terminal to reconnect and save automatically.
+      </span>
+      <div class="disconnect-actions">
+        <button id="btn-copy-draft" type="button" class="banner-btn">Copy Markdown</button>
+        <button id="btn-retry-connect" type="button" class="banner-btn">Retry</button>
+      </div>
+    </div>
+
     <div class="workspace-body">
       <aside id="drawer" class="drawer" aria-label="Posts">
         <div class="drawer-head">

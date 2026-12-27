@@ -33,6 +33,8 @@ const state = {
   typingTimer: null,
   previewReady: false,
   pendingPreview: null,
+  disconnected: false,
+  healthTimer: null,
 };
 
 const els = {
@@ -40,6 +42,9 @@ const els = {
   btnDrawer: document.getElementById('btn-drawer'),
   postPath: document.getElementById('post-path-label'),
   saveStatus: document.getElementById('save-status'),
+  disconnectBanner: document.getElementById('disconnect-banner'),
+  btnCopyDraft: document.getElementById('btn-copy-draft'),
+  btnRetryConnect: document.getElementById('btn-retry-connect'),
   btnTypewriter: document.getElementById('btn-typewriter'),
   btnFocus: document.getElementById('btn-focus'),
   btnTheme: document.getElementById('btn-theme'),
@@ -147,13 +152,82 @@ window.addEventListener('storage', (e) => {
   }
 });
 
+// ---------- Server connection heartbeat & offline guard ----------
+
+function isNetworkError(err) {
+  return err instanceof TypeError || err?.name === 'TypeError';
+}
+
+function setDisconnected(isDown) {
+  if (state.disconnected === isDown) return;
+  state.disconnected = isDown;
+  els.disconnectBanner.hidden = !isDown;
+
+  if (isDown) {
+    setSaveStatus('Disconnected', true);
+    scheduleHealthCheck(2000);
+  } else {
+    setSaveStatus(state.dirty ? 'Reconnected, saving…' : 'Saved');
+    scheduleHealthCheck(4000);
+    if (state.dirty && state.currentPost) {
+      flushSave();
+    } else if (state.currentPost) {
+      refreshPreview(state.currentPost.slug, 0, state.editVersion);
+    }
+  }
+}
+
+function scheduleHealthCheck(delayMs) {
+  clearTimeout(state.healthTimer);
+  state.healthTimer = setTimeout(checkServerHealth, delayMs);
+}
+
+async function checkServerHealth() {
+  if (!state.disconnected && document.visibilityState === 'hidden') {
+    scheduleHealthCheck(4000);
+    return;
+  }
+
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 1800);
+  try {
+    const res = await fetch('/api/health', {
+      cache: 'no-store',
+      signal: controller.signal,
+    });
+    setDisconnected(!res.ok);
+  } catch {
+    setDisconnected(true);
+  } finally {
+    clearTimeout(timeout);
+    scheduleHealthCheck(state.disconnected ? 2000 : 4000);
+  }
+}
+
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible') {
+    checkServerHealth();
+  }
+});
+
 // ---------- API helpers ----------
 
 async function api(path, options = {}) {
-  const res = await fetch(path, {
-    headers: { 'Content-Type': 'application/json', ...(options.headers || {}) },
-    ...options,
-  });
+  let res;
+  try {
+    res = await fetch(path, {
+      headers: { 'Content-Type': 'application/json', ...(options.headers || {}) },
+      ...options,
+    });
+  } catch (err) {
+    if (isNetworkError(err)) {
+      setDisconnected(true);
+    }
+    throw err;
+  }
+  if (state.disconnected) {
+    setDisconnected(false);
+  }
   if (res.status === 204) return null;
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
@@ -462,6 +536,7 @@ async function runLivePreview() {
     }
   } catch (err) {
     if (err?.name === 'AbortError') return;
+    if (isNetworkError(err)) setDisconnected(true);
   }
 }
 
@@ -480,7 +555,7 @@ async function flushSave() {
   clearTimeout(state.saveTimer);
   state.saveTimer = null;
 
-  if (!state.currentPost || !state.dirty) return;
+  if (!state.currentPost || !state.dirty || state.disconnected) return;
 
   if (state.saving) {
     state.saveQueued = true;
@@ -511,6 +586,7 @@ async function flushSave() {
 
   let saved = null;
   let buildGen = 0;
+  let saveFailed = false;
 
   try {
     const result = await api(`/api/posts/${encodeURIComponent(slug)}`, {
@@ -548,8 +624,15 @@ async function flushSave() {
 
     setSaveStatus('Saved');
   } catch (err) {
-    setSaveStatus('Save error', true);
-    if (state.rawYAMLMode) {
+    // Keep dirty = true so unsaved changes trigger beforeunload and auto-save on reconnect.
+    saveFailed = true;
+    state.dirty = true;
+    if (isNetworkError(err)) {
+      setDisconnected(true);
+    } else {
+      setSaveStatus('Save error', true);
+    }
+    if (state.rawYAMLMode && !isNetworkError(err)) {
       els.rawYAMLError.textContent = err.message;
       els.rawYAMLError.hidden = false;
     }
@@ -557,11 +640,13 @@ async function flushSave() {
     clearTimeout(state.savingStatusTimer);
     state.savingStatusTimer = null;
     state.saving = false;
-    if (state.saveQueued || state.dirty) {
+    if (!saveFailed && !state.disconnected && (state.saveQueued || state.dirty)) {
       state.saveQueued = false;
       if (state.dirty) {
         flushSave();
       }
+    } else {
+      state.saveQueued = false;
     }
   }
 
@@ -603,6 +688,10 @@ async function refreshPreview(slug, afterGen, expectedVersion) {
     }
   } catch (err) {
     if (err?.name === 'AbortError' || seq !== previewSeq) return;
+    if (isNetworkError(err)) {
+      setDisconnected(true);
+      return;
+    }
     showPreviewMessage(`Preview unavailable: ${err.message}`);
   }
 }
@@ -1266,6 +1355,17 @@ els.btnDrawer.addEventListener('click', () => toggleDrawer());
 els.btnFocus.addEventListener('click', () => toggleFocusMode());
 els.btnTypewriter.addEventListener('click', () => toggleTypewriterMode());
 els.btnTheme.addEventListener('click', () => toggleColorScheme());
+els.btnRetryConnect.addEventListener('click', () => checkServerHealth());
+els.btnCopyDraft.addEventListener('click', async () => {
+  try {
+    await navigator.clipboard.writeText(els.fieldBody.value);
+    const prev = els.btnCopyDraft.textContent;
+    els.btnCopyDraft.textContent = 'Copied!';
+    setTimeout(() => { els.btnCopyDraft.textContent = prev; }, 1600);
+  } catch {
+    els.fieldBody.select();
+  }
+});
 els.btnNewPost.addEventListener('click', openNewPostDialog);
 els.btnEmptyNew.addEventListener('click', openNewPostDialog);
 els.btnDeletePost.addEventListener('click', openDeletePostDialog);
@@ -1501,6 +1601,9 @@ window.addEventListener('beforeunload', (e) => {
   try {
     await loadPosts();
   } catch (err) {
-    setSaveStatus(err.message, true);
+    if (!isNetworkError(err)) {
+      setSaveStatus(err.message, true);
+    }
   }
+  scheduleHealthCheck(4000);
 })();
