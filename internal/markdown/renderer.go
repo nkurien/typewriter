@@ -21,6 +21,24 @@ import (
 // AssetPrefix is the URL prefix under which local workspace assets are served.
 const AssetPrefix = "/site"
 
+var sharedGoldmark = goldmark.New(
+	goldmark.WithExtensions(
+		extension.GFM,
+		extension.Typographer,
+	),
+)
+
+// RenderBodyHTML renders raw Markdown prose to HTML using goldmark (GFM + smart
+// typography) and rewrites relative asset URLs under assetPrefix relative to
+// pagePath (e.g. "/posts/my-bundle/" for a Hugo page bundle or "/" otherwise).
+func RenderBodyHTML(body, pagePath, assetPrefix string) (string, error) {
+	var bodyBuf bytes.Buffer
+	if err := sharedGoldmark.Convert([]byte(body), &bodyBuf); err != nil {
+		return "", fmt.Errorf("render markdown body: %w", err)
+	}
+	return rewriteLocalAssets(bodyBuf.String(), pagePath, assetPrefix), nil
+}
+
 // Renderer renders plain Markdown workspace entries using goldmark so local
 // journals work completely offline without Hugo.
 type Renderer struct {
@@ -31,16 +49,10 @@ type Renderer struct {
 
 // NewRenderer creates a goldmark-backed Renderer for a local Markdown folder.
 func NewRenderer(ws workspace.Workspace, rootDir string) *Renderer {
-	md := goldmark.New(
-		goldmark.WithExtensions(
-			extension.GFM,
-			extension.Typographer,
-		),
-	)
 	return &Renderer{
 		ws:      ws,
 		rootDir: rootDir,
-		md:      md,
+		md:      sharedGoldmark,
 	}
 }
 
@@ -55,12 +67,10 @@ func (r *Renderer) Render(ctx context.Context, slug string, _ uint64) (preview.P
 		return preview.Preview{}, err
 	}
 
-	var bodyBuf bytes.Buffer
-	if err := r.md.Convert([]byte(post.Body), &bodyBuf); err != nil {
+	rewrittenBody, err := RenderBodyHTML(post.Body, "/", AssetPrefix)
+	if err != nil {
 		return preview.Preview{}, fmt.Errorf("render markdown %q: %w", slug, err)
 	}
-
-	rewrittenBody := rewriteLocalAssets(bodyBuf.String(), AssetPrefix)
 
 	var article strings.Builder
 	article.WriteString(`<article class="post-single">`)
@@ -140,7 +150,7 @@ func hasDotPathSegment(urlPath string) bool {
 	return false
 }
 
-func rewriteLocalAssets(bodyHTML, prefix string) string {
+func rewriteLocalAssets(bodyHTML, pagePath, prefix string) string {
 	nodes, err := html.ParseFragment(strings.NewReader(bodyHTML), &html.Node{
 		Type:     html.ElementNode,
 		DataAtom: atom.Div,
@@ -155,7 +165,7 @@ func rewriteLocalAssets(bodyHTML, prefix string) string {
 		if n.Type == html.ElementNode {
 			for i := range n.Attr {
 				if n.Attr[i].Key == "src" || n.Attr[i].Key == "poster" {
-					n.Attr[i].Val = rewriteLocalURL(n.Attr[i].Val, prefix)
+					n.Attr[i].Val = rewriteLocalURL(n.Attr[i].Val, pagePath, prefix)
 				}
 			}
 		}
@@ -172,7 +182,7 @@ func rewriteLocalAssets(bodyHTML, prefix string) string {
 	return out.String()
 }
 
-func rewriteLocalURL(raw, prefix string) string {
+func rewriteLocalURL(raw, pagePath, prefix string) string {
 	trimmed := strings.TrimSpace(raw)
 	if trimmed == "" ||
 		strings.HasPrefix(trimmed, "http://") ||
@@ -182,6 +192,19 @@ func rewriteLocalURL(raw, prefix string) string {
 		strings.HasPrefix(trimmed, prefix+"/") {
 		return trimmed
 	}
-	clean := path.Clean("/" + strings.TrimPrefix(trimmed, "./"))
+	if strings.HasPrefix(trimmed, "/") {
+		return prefix + path.Clean(trimmed)
+	}
+	base := pagePath
+	if base == "" {
+		base = "/"
+	}
+	if !strings.HasSuffix(base, "/") {
+		base += "/"
+	}
+	clean := path.Clean(path.Join(base, strings.TrimPrefix(trimmed, "./")))
+	if !strings.HasPrefix(clean, "/") {
+		clean = "/" + clean
+	}
 	return prefix + clean
 }

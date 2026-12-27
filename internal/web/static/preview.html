@@ -114,20 +114,91 @@
       window.open(link.href, '_blank', 'noopener,noreferrer');
     });
 
+    let pendingFrame = null;
+    let queuedWork = null;
+
+    function scheduleFrame(fn) {
+      queuedWork = fn;
+      if (pendingFrame !== null) return;
+      pendingFrame = requestAnimationFrame(() => {
+        pendingFrame = null;
+        const work = queuedWork;
+        queuedWork = null;
+        if (work) work();
+      });
+    }
+
+    function updateLeadingText(el, nextText) {
+      if (!el) return;
+      // Preserve child elements inside PaperMod headings (e.g. draft badge spans).
+      if (el.firstChild && el.firstChild.nodeType === Node.TEXT_NODE) {
+        if (el.firstChild.nodeValue !== nextText) {
+          el.firstChild.nodeValue = nextText;
+        }
+        return;
+      }
+      if (el.childNodes.length === 0) {
+        el.textContent = nextText;
+      } else {
+        el.insertBefore(document.createTextNode(nextText), el.firstChild);
+      }
+    }
+
     window.typewriterPreview = {
       setTheme,
       apply({ articleHtml, stylesheets, inlineCss, theme }) {
-        if (theme) setTheme(theme);
-        syncStylesheets(stylesheets);
-        syncInlineCSS(inlineCss);
-        morphChildren(mount, articleHtml || '<div class="typewriter-preview-empty">No content yet.</div>');
+        scheduleFrame(() => {
+          if (theme) setTheme(theme);
+          syncStylesheets(stylesheets);
+          syncInlineCSS(inlineCss);
+          morphChildren(mount, articleHtml || '<div class="typewriter-preview-empty">No content yet.</div>');
+        });
+      },
+      patchLive({ title, description, contentHtml }) {
+        const contentEl = mount.querySelector('.post-content');
+        if (!contentEl) return false;
+
+        scheduleFrame(() => {
+          const liveContent = mount.querySelector('.post-content');
+          if (!liveContent) return;
+          morphChildren(liveContent, contentHtml || '');
+
+          if (typeof title === 'string') {
+            updateLeadingText(mount.querySelector('.post-title'), title);
+          }
+
+          if (typeof description === 'string') {
+            const headerEl = mount.querySelector('.post-header');
+            let descEl = mount.querySelector('.post-description');
+            if (description.trim() !== '') {
+              if (!descEl && headerEl) {
+                descEl = document.createElement('div');
+                descEl.className = 'post-description';
+                const titleEl = headerEl.querySelector('.post-title');
+                if (titleEl && titleEl.nextSibling) {
+                  headerEl.insertBefore(descEl, titleEl.nextSibling);
+                } else {
+                  headerEl.appendChild(descEl);
+                }
+              }
+              if (descEl && descEl.textContent !== description) {
+                descEl.textContent = description;
+              }
+            } else if (descEl) {
+              descEl.textContent = '';
+            }
+          }
+        });
+        return true;
       },
       showMessage(message, theme) {
-        if (theme) setTheme(theme);
-        const p = document.createElement('div');
-        p.className = 'typewriter-preview-empty';
-        p.textContent = message;
-        mount.replaceChildren(p);
+        scheduleFrame(() => {
+          if (theme) setTheme(theme);
+          const p = document.createElement('div');
+          p.className = 'typewriter-preview-empty';
+          p.textContent = message;
+          mount.replaceChildren(p);
+        });
       },
     };
 

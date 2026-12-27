@@ -18,10 +18,18 @@ const state = {
   rawYAMLMode: false,
   filterStatus: 'all',
   filterQuery: '',
+  editVersion: 0,
   dirty: false,
   saving: false,
   saveQueued: false,
   saveTimer: null,
+  savingStatusTimer: null,
+  livePreviewTimer: null,
+  lastLivePreviewAt: 0,
+  livePreviewAbort: null,
+  fullPreviewAbort: null,
+  inputFrame: null,
+  drawerDirty: false,
   typingTimer: null,
   previewReady: false,
   pendingPreview: null,
@@ -271,8 +279,16 @@ async function openPost(slug) {
     await flushSave();
   }
 
+  clearTimeout(state.livePreviewTimer);
+  state.livePreviewTimer = null;
+  if (state.livePreviewAbort) {
+    state.livePreviewAbort.abort();
+    state.livePreviewAbort = null;
+  }
+
   const post = await api(`/api/posts/${encodeURIComponent(slug)}`);
   state.currentPost = post;
+  state.editVersion++;
   state.dirty = false;
   state.rawYAMLMode = false;
 
@@ -385,12 +401,74 @@ function renderPostList() {
   }
 }
 
-// ---------- Autosave & Live Preview ----------
+// ---------- Two-speed live preview + calm autosave ----------
 
-function scheduleSave(delayMs = 200) {
+function scheduleLivePreview() {
+  if (!state.currentPost || state.rawYAMLMode) return;
+  if (els.app.classList.contains('focus-mode')) return;
+
+  const intervalMs = 35;
+  const elapsed = performance.now() - state.lastLivePreviewAt;
+
+  clearTimeout(state.livePreviewTimer);
+  if (elapsed >= intervalMs) {
+    runLivePreview();
+    return;
+  }
+  state.livePreviewTimer = setTimeout(() => {
+    state.livePreviewTimer = null;
+    runLivePreview();
+  }, intervalMs - elapsed);
+}
+
+let livePreviewSeq = 0;
+
+async function runLivePreview() {
+  if (!state.currentPost || state.rawYAMLMode) return;
+  if (els.app.classList.contains('focus-mode')) return;
+
+  state.lastLivePreviewAt = performance.now();
+  const seq = ++livePreviewSeq;
+
+  if (state.livePreviewAbort) {
+    state.livePreviewAbort.abort();
+  }
+  const controller = new AbortController();
+  state.livePreviewAbort = controller;
+
+  const post = state.currentPost;
+  const payload = {
+    title: els.fieldTitle.value.trim() || post.slug,
+    description: els.fieldDescription.value,
+    body: els.fieldBody.value,
+    urlSlug: post.urlSlug || post.slug,
+    isBundle: Boolean(post.isBundle),
+  };
+
+  try {
+    const res = await fetch('/api/preview/live', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+      signal: controller.signal,
+    });
+    if (!res.ok) return;
+    const data = await res.json();
+    if (seq !== livePreviewSeq) return;
+
+    const frameAPI = els.previewFrame.contentWindow?.typewriterPreview;
+    if (state.previewReady && frameAPI) {
+      frameAPI.patchLive(data);
+    }
+  } catch (err) {
+    if (err?.name === 'AbortError') return;
+  }
+}
+
+function scheduleSave(delayMs = 550) {
   if (!state.currentPost) return;
+  state.editVersion++;
   state.dirty = true;
-  setSaveStatus('Editing…');
 
   clearTimeout(state.saveTimer);
   state.saveTimer = setTimeout(() => {
@@ -411,7 +489,13 @@ async function flushSave() {
 
   state.saving = true;
   state.dirty = false;
-  setSaveStatus('Saving…');
+  const savedVersion = state.editVersion;
+
+  // Keep status quiet for fast saves; only show "Saving..." if disk I/O takes >250ms.
+  clearTimeout(state.savingStatusTimer);
+  state.savingStatusTimer = setTimeout(() => {
+    if (state.saving) setSaveStatus('Saving…');
+  }, 250);
 
   const slug = state.currentPost.slug;
   const payload = {
@@ -425,17 +509,20 @@ async function flushSave() {
     rawFrontmatter: els.fieldRawYAML.value,
   };
 
+  let saved = null;
+  let buildGen = 0;
+
   try {
     const result = await api(`/api/posts/${encodeURIComponent(slug)}`, {
       method: 'PUT',
       body: JSON.stringify(payload),
     });
 
-    const saved = result.post;
+    saved = result.post;
+    buildGen = result.buildGen || 0;
     state.currentPost = saved;
-    if (!state.rawYAMLMode) {
-      els.fieldRawYAML.value = saved.rawFrontmatter || '';
-    } else {
+
+    if (state.rawYAMLMode) {
       // Keep structured controls in sync after a valid raw YAML edit.
       els.fieldTitle.value = saved.title || '';
       els.fieldDescription.value = saved.description || '';
@@ -448,15 +535,18 @@ async function flushSave() {
     els.rawYAMLError.hidden = true;
     document.title = `${saved.title || saved.slug} - typewriter`;
 
-    // Update summary in drawer list without refetching all files.
+    // Update summary in state; only re-render drawer DOM if the drawer is visible.
     const idx = state.posts.findIndex((p) => p.slug === saved.slug);
     if (idx >= 0) {
       state.posts[idx] = { ...state.posts[idx], ...saved };
-      renderPostList();
+      if (els.app.classList.contains('drawer-open')) {
+        renderPostList();
+      } else {
+        state.drawerDirty = true;
+      }
     }
 
     setSaveStatus('Saved');
-    await refreshPreview(saved.slug, result.buildGen || 0);
   } catch (err) {
     setSaveStatus('Save error', true);
     if (state.rawYAMLMode) {
@@ -464,6 +554,8 @@ async function flushSave() {
       els.rawYAMLError.hidden = false;
     }
   } finally {
+    clearTimeout(state.savingStatusTimer);
+    state.savingStatusTimer = null;
     state.saving = false;
     if (state.saveQueued || state.dirty) {
       state.saveQueued = false;
@@ -472,16 +564,36 @@ async function flushSave() {
       }
     }
   }
+
+  // Reconcile full preview asynchronously without blocking subsequent saves.
+  if (saved && !els.app.classList.contains('focus-mode')) {
+    refreshPreview(saved.slug, buildGen, savedVersion);
+  }
 }
 
 let previewSeq = 0;
 
-async function refreshPreview(slug, afterGen) {
+async function refreshPreview(slug, afterGen, expectedVersion) {
   const seq = ++previewSeq;
+  if (state.fullPreviewAbort) {
+    state.fullPreviewAbort.abort();
+  }
+  const controller = new AbortController();
+  state.fullPreviewAbort = controller;
+
   try {
     const query = afterGen ? `?after=${afterGen}` : '';
-    const preview = await api(`/api/preview/${encodeURIComponent(slug)}${query}`);
+    const res = await fetch(`/api/preview/${encodeURIComponent(slug)}${query}`, {
+      headers: { 'Content-Type': 'application/json' },
+      signal: controller.signal,
+    });
+    const preview = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      throw new Error(preview.error || `Request failed (${res.status})`);
+    }
     if (seq !== previewSeq) return; // Discard stale responses.
+    // Never overwrite newer keystrokes with an older Hugo build.
+    if (expectedVersion !== undefined && state.editVersion !== expectedVersion) return;
 
     const payload = { ...preview, theme: getResolvedScheme() };
     if (state.previewReady && els.previewFrame.contentWindow?.typewriterPreview) {
@@ -490,7 +602,7 @@ async function refreshPreview(slug, afterGen) {
       state.pendingPreview = payload;
     }
   } catch (err) {
-    if (seq !== previewSeq) return;
+    if (err?.name === 'AbortError' || seq !== previewSeq) return;
     showPreviewMessage(`Preview unavailable: ${err.message}`);
   }
 }
@@ -828,6 +940,10 @@ function toggleDrawer(force) {
   const open = typeof force === 'boolean' ? force : !els.app.classList.contains('drawer-open');
   els.app.classList.toggle('drawer-open', open);
   els.btnDrawer.setAttribute('aria-expanded', String(open));
+  if (open && state.drawerDirty) {
+    state.drawerDirty = false;
+    renderPostList();
+  }
 }
 
 function toggleFocusMode(force) {
@@ -835,6 +951,9 @@ function toggleFocusMode(force) {
   els.app.classList.toggle('focus-mode', active);
   els.btnFocus.setAttribute('aria-pressed', String(active));
   try { localStorage.setItem(STORAGE.focusMode, active ? '1' : '0'); } catch {}
+  if (!active && state.currentPost) {
+    runLivePreview();
+  }
 }
 
 function toggleTypewriterMode(force) {
@@ -993,7 +1112,8 @@ els.tagInput.addEventListener('blur', addTagFromInput);
 
 els.fieldTitle.addEventListener('input', () => {
   autoResizeFallback(els.fieldTitle);
-  scheduleSave(200);
+  scheduleLivePreview();
+  scheduleSave(550);
 });
 els.fieldTitle.addEventListener('keydown', (e) => {
   if (e.key === 'Enter' && !e.isComposing) {
@@ -1004,7 +1124,8 @@ els.fieldTitle.addEventListener('keydown', (e) => {
 
 els.fieldDescription.addEventListener('input', () => {
   autoResizeFallback(els.fieldDescription);
-  scheduleSave(200);
+  scheduleLivePreview();
+  scheduleSave(550);
 });
 els.fieldDescription.addEventListener('keydown', (e) => {
   if (e.key === 'Enter' && !e.isComposing) {
@@ -1017,15 +1138,24 @@ els.fieldDate.addEventListener('change', () => scheduleSave(80));
 
 els.fieldRawYAML.addEventListener('input', () => {
   autoResizeFallback(els.fieldRawYAML);
-  scheduleSave(280);
+  scheduleSave(400);
 });
 
+function scheduleInputVisuals() {
+  if (state.inputFrame !== null) return;
+  state.inputFrame = requestAnimationFrame(() => {
+    state.inputFrame = null;
+    autoResizeFallback(els.fieldBody);
+    updateWordStats();
+    centerActiveLine();
+  });
+}
+
 els.fieldBody.addEventListener('input', () => {
-  autoResizeFallback(els.fieldBody);
-  updateWordStats();
   markTypingActive();
-  centerActiveLine();
-  scheduleSave(200);
+  scheduleInputVisuals();
+  scheduleLivePreview();
+  scheduleSave(550);
 });
 
 els.fieldBody.addEventListener('keydown', handleBodyKeydown);

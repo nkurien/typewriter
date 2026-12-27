@@ -143,6 +143,7 @@ func buildWorkspaceSpecs(cfg config.Config, activeCfg config.WorkspaceConfig, ad
 			Mode:       wc.Mode,
 			Path:       wc.Path,
 			ContentDir: wc.ContentDir,
+			URLPrefix:  wc.URLPrefix,
 			Start: func(ctx context.Context) (*server.Runtime, error) {
 				return startWorkspaceRuntime(ctx, wc, logger)
 			},
@@ -163,12 +164,13 @@ func startWorkspaceRuntime(ctx context.Context, wc config.WorkspaceConfig, logge
 			return nil, err
 		}
 		return &server.Runtime{
-			Name:     wc.Name,
-			Mode:     wc.Mode,
-			Path:     wc.Path,
-			Store:    workspace.NewHugoWorkspaceWithOptions(wc.Path, wc.ContentDir, wc.URLPrefix),
-			Renderer: hugoSrv,
-			CloseFn:  hugoSrv.Close,
+			Name:      wc.Name,
+			Mode:      wc.Mode,
+			Path:      wc.Path,
+			URLPrefix: wc.URLPrefix,
+			Store:     workspace.NewHugoWorkspaceWithOptions(wc.Path, wc.ContentDir, wc.URLPrefix),
+			Renderer:  hugoSrv,
+			CloseFn:   hugoSrv.Close,
 		}, nil
 
 	case config.ModeMarkdown:

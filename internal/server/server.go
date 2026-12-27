@@ -8,8 +8,11 @@ import (
 	"io/fs"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"strconv"
+	"strings"
 
+	"github.com/nkurien/typewriter/internal/markdown"
 	"github.com/nkurien/typewriter/internal/preview"
 	"github.com/nkurien/typewriter/internal/workspace"
 )
@@ -97,6 +100,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("PUT /api/posts/{slug}", s.handleSavePost)
 	s.mux.HandleFunc("DELETE /api/posts/{slug}", s.handleDeletePost)
 	s.mux.HandleFunc("POST /api/posts/{slug}/assets", s.handleUploadAsset)
+	s.mux.HandleFunc("POST /api/preview/live", s.handleLivePreview)
 	s.mux.HandleFunc("GET /api/preview/{slug}", s.handlePreviewPost)
 
 	s.mux.Handle("/site/", http.HandlerFunc(s.handleSiteAssets))
@@ -299,6 +303,46 @@ func (s *Server) handlePreviewPost(w http.ResponseWriter, r *http.Request) {
 	}
 
 	writeJSON(w, http.StatusOK, result)
+}
+
+// handleLivePreview renders unsaved in-memory prose with goldmark so keystrokes
+// appear immediately in the preview pane without waiting on disk writes or Hugo.
+func (s *Server) handleLivePreview(w http.ResponseWriter, r *http.Request) {
+	r.Body = http.MaxBytesReader(w, r.Body, 10<<20)
+	var req struct {
+		Title       string `json:"title"`
+		Description string `json:"description"`
+		Body        string `json:"body"`
+		URLSlug     string `json:"urlSlug"`
+		IsBundle    bool   `json:"isBundle"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid JSON request body")
+		return
+	}
+
+	pagePath := "/"
+	rt := s.manager.Active()
+	if rt != nil && rt.Mode == "hugo" && req.IsBundle && req.URLSlug != "" {
+		prefix := rt.URLPrefix
+		if prefix == "" {
+			prefix = "/posts"
+		}
+		prefix = "/" + strings.Trim(prefix, "/")
+		pagePath = prefix + "/" + url.PathEscape(req.URLSlug) + "/"
+	}
+
+	contentHTML, err := markdown.RenderBodyHTML(req.Body, pagePath, markdown.AssetPrefix)
+	if err != nil {
+		s.writeDomainError(w, err)
+		return
+	}
+
+	writeJSON(w, http.StatusOK, map[string]string{
+		"title":       req.Title,
+		"description": req.Description,
+		"contentHtml": contentHTML,
+	})
 }
 
 func (s *Server) handleSiteAssets(w http.ResponseWriter, r *http.Request) {

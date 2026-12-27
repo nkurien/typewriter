@@ -116,7 +116,22 @@ func TestServerAPILifecycle(t *testing.T) {
 		t.Errorf("POST unsupported asset status = %d, want 400", badUploadRec.Code)
 	}
 
-	// 4. Preview endpoint passes through afterGen and returns extracted HTML.
+	// 4. Live in-memory preview renders immediately with asset URL rewriting.
+	liveReq := httptest.NewRequest(http.MethodPost, "/api/preview/live", strings.NewReader(`{"title":"Morning Notes","description":"Sub","body":"**Live** ![pic](/images/posts/morning-notes/sketch.png)","urlSlug":"morning-notes","isBundle":false}`))
+	liveRec := httptest.NewRecorder()
+	srv.ServeHTTP(liveRec, liveReq)
+	if liveRec.Code != http.StatusOK {
+		t.Fatalf("POST /api/preview/live status = %d, body = %s", liveRec.Code, liveRec.Body.String())
+	}
+	if !strings.Contains(liveRec.Body.String(), `\u003cstrong\u003eLive\u003c/strong\u003e`) &&
+		!strings.Contains(liveRec.Body.String(), `<strong>Live</strong>`) {
+		t.Errorf("unexpected live preview body: %s", liveRec.Body.String())
+	}
+	if !strings.Contains(liveRec.Body.String(), `/site/images/posts/morning-notes/sketch.png`) {
+		t.Errorf("expected rewritten image URL in live preview: %s", liveRec.Body.String())
+	}
+
+	// 5. Preview endpoint passes through afterGen and returns extracted HTML.
 	prevReq := httptest.NewRequest(http.MethodGet, "/api/preview/morning-notes?after=7", nil)
 	prevRec := httptest.NewRecorder()
 	srv.ServeHTTP(prevRec, prevReq)

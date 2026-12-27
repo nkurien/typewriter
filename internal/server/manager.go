@@ -22,12 +22,13 @@ type WorkspaceEntry struct {
 
 // Runtime bundles a started Workspace store with its matching Renderer.
 type Runtime struct {
-	Name     string
-	Mode     string
-	Path     string
-	Store    workspace.Workspace
-	Renderer Renderer
-	CloseFn  func() error
+	Name      string
+	Mode      string
+	Path      string
+	URLPrefix string
+	Store     workspace.Workspace
+	Renderer  Renderer
+	CloseFn   func() error
 }
 
 // WorkspaceSpec registers a configured workspace with a lazy Start function
@@ -37,6 +38,7 @@ type WorkspaceSpec struct {
 	Mode       string
 	Path       string
 	ContentDir string
+	URLPrefix  string
 	Start      func(ctx context.Context) (*Runtime, error)
 }
 
