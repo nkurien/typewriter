@@ -371,7 +371,8 @@ function renderPostList() {
 
     if (post.wordCount > 0) {
       const words = document.createElement('span');
-      words.textContent = `· ${post.wordCount}w`;
+      const unit = post.wordCount === 1 ? 'word' : 'words';
+      words.textContent = `· ${post.wordCount.toLocaleString()} ${unit}`;
       meta.appendChild(words);
     }
 
