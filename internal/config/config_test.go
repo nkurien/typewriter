@@ -52,7 +52,7 @@ workspaces:
 		t.Errorf("Port = %d, want 4040", cfg.Port)
 	}
 
-	ws, err := cfg.ResolveWorkspace("", "")
+	ws, err := cfg.ResolveWorkspace("", "", "")
 	if err != nil {
 		t.Fatalf("ResolveWorkspace default error: %v", err)
 	}
@@ -63,7 +63,7 @@ workspaces:
 		t.Errorf("expected ~ to be expanded in workspace path, got %q", ws.Path)
 	}
 
-	journal, err := cfg.ResolveWorkspace("journal", "")
+	journal, err := cfg.ResolveWorkspace("journal", "", "")
 	if err != nil {
 		t.Fatalf("ResolveWorkspace(journal) error: %v", err)
 	}
@@ -71,7 +71,7 @@ workspaces:
 		t.Errorf("unexpected journal workspace: %+v", journal)
 	}
 
-	override, err := cfg.ResolveWorkspace("journal", "/tmp/custom-site")
+	override, err := cfg.ResolveWorkspace("journal", "/tmp/custom-site", "")
 	if err != nil {
 		t.Fatalf("ResolveWorkspace(siteOverride) error: %v", err)
 	}
@@ -79,7 +79,15 @@ workspaces:
 		t.Errorf("unexpected override workspace: %+v", override)
 	}
 
-	if _, err := cfg.ResolveWorkspace("nonexistent", ""); err == nil {
+	mdOverride, err := cfg.ResolveWorkspace("", "/tmp/notes", ModeMarkdown)
+	if err != nil {
+		t.Fatalf("ResolveWorkspace(markdown override) error: %v", err)
+	}
+	if mdOverride.Path != "/tmp/notes" || mdOverride.Mode != ModeMarkdown {
+		t.Errorf("unexpected markdown override workspace: %+v", mdOverride)
+	}
+
+	if _, err := cfg.ResolveWorkspace("nonexistent", "", ""); err == nil {
 		t.Errorf("expected error for unknown workspace name")
 	}
 }

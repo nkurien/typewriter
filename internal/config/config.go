@@ -86,12 +86,16 @@ func Load(path string) (Config, error) {
 }
 
 // ResolveWorkspace selects the active workspace, honouring an explicit --site
-// path override ahead of a named workspace lookup.
-func (c Config) ResolveWorkspace(name, siteOverride string) (WorkspaceConfig, error) {
+// path override (and optional --mode) ahead of a named workspace lookup.
+func (c Config) ResolveWorkspace(name, siteOverride, modeOverride string) (WorkspaceConfig, error) {
 	if siteOverride != "" {
+		mode := modeOverride
+		if mode == "" {
+			mode = ModeHugo
+		}
 		return WorkspaceConfig{
 			Name: "site",
-			Mode: ModeHugo,
+			Mode: mode,
 			Path: expandHome(siteOverride),
 		}, nil
 	}

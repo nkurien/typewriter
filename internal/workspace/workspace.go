@@ -12,7 +12,20 @@ var (
 	ErrNotFound           = errors.New("post not found")
 	ErrInvalidSlug        = errors.New("invalid post slug")
 	ErrInvalidFrontmatter = errors.New("invalid YAML frontmatter")
+	ErrUnsupportedAsset   = errors.New("unsupported image file type")
 )
+
+// SavedAsset describes an uploaded image saved into a workspace.
+type SavedAsset struct {
+	Filename    string `json:"filename"`
+	MarkdownURL string `json:"markdownUrl"`
+	PreviewURL  string `json:"previewUrl"`
+}
+
+// AssetStore is implemented by workspaces that support uploading images.
+type AssetStore interface {
+	SaveAsset(ctx context.Context, slug, filename string, data []byte) (SavedAsset, error)
+}
 
 // PostSummary holds metadata displayed in the posts drawer and header.
 type PostSummary struct {

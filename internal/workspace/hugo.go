@@ -214,6 +214,59 @@ func (w *HugoWorkspace) Delete(_ context.Context, slug string) error {
 	return nil
 }
 
+// SaveAsset stores an uploaded image in the post's page bundle directory (for
+// bundle posts) or under static/images/posts/<slug>/ (for flat Markdown posts).
+func (w *HugoWorkspace) SaveAsset(_ context.Context, slug, filename string, data []byte) (SavedAsset, error) {
+	filePath, isBundle, err := w.resolvePost(slug)
+	if err != nil {
+		return SavedAsset{}, err
+	}
+
+	post, err := readPostFile(slug, filePath, isBundle)
+	if err != nil {
+		return SavedAsset{}, err
+	}
+
+	var (
+		targetDir   string
+		markdownURL string
+		previewURL  string
+	)
+
+	if isBundle {
+		targetDir = filepath.Dir(filePath)
+	} else {
+		targetDir = filepath.Join(w.siteDir, "static", "images", "posts", slug)
+	}
+
+	if err := os.MkdirAll(targetDir, 0o755); err != nil {
+		return SavedAsset{}, fmt.Errorf("create asset directory: %w", err)
+	}
+
+	uniqueName, err := uniqueImageFilename(targetDir, filename)
+	if err != nil {
+		return SavedAsset{}, err
+	}
+
+	if err := writeFileAtomic(filepath.Join(targetDir, uniqueName), data); err != nil {
+		return SavedAsset{}, err
+	}
+
+	if isBundle {
+		markdownURL = uniqueName
+		previewURL = "/site/posts/" + post.URLSlug + "/" + uniqueName
+	} else {
+		markdownURL = "/images/posts/" + slug + "/" + uniqueName
+		previewURL = "/site/images/posts/" + slug + "/" + uniqueName
+	}
+
+	return SavedAsset{
+		Filename:    uniqueName,
+		MarkdownURL: markdownURL,
+		PreviewURL:  previewURL,
+	}, nil
+}
+
 // ValidateSlug guards against path traversal and illegal filenames.
 func ValidateSlug(slug string) error {
 	if slug == "" || slug == "." || slug == ".." || slug == "_index" {
