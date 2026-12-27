@@ -217,6 +217,9 @@ Writing to disk on every keystroke makes Hugo's filesystem watcher (`fsnotify`) 
 
 Whenever a fast path and a slow async path update the same UI, an older slow response can arrive after newer keystrokes. Tracking a monotonic `editVersion` counter on the client and discarding any Hugo response whose `savedVersion !== editVersion` prevents the preview from ever jumping backwards.
 
+### Health checks and safe reconnect (`GET /api/health`)
+Local web tools can easily lose their backend if you close the terminal window. A 3-line `GET /api/health` endpoint paired with a visibility-aware browser heartbeat detects disconnects within seconds, keeps `dirty = true` on failed saves (so `beforeunload` still protects your draft), and automatically flushes unsaved edits the moment `typewriter` starts again.
+
 ---
 
 ## 9. Daily Go commands
