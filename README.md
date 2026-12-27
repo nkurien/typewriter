@@ -1,22 +1,22 @@
 # typewriter
 
-An offline-first local Markdown editor written in Go. It live-renders Hugo sites (built around PaperMod) and local Markdown journals while you type.
+A local, offline-first Markdown editor written in Go. Point it at a Hugo blog for a live preview while you type, or point it at any folder of Markdown files to use as a journal.
 
-## Features
+## What it does
 
-- **Single binary, works offline**: Go embeds the entire frontend with `//go:embed`. There is no runtime Node or build step, and no CDN scripts or remote fonts.
-- **Live Hugo preview without flicker**: runs `hugo server -D --renderToMemory` in the background, fetches the rendered post, extracts `<article class="post-single">` and PaperMod stylesheets, and DOM-morphs the preview pane in place so scroll position stays put.
-- **Structured YAML frontmatter**: edit `title`, `description`, `date`, `tags`, and `draft` directly at the top of the document, or toggle raw YAML (`⌘⇧M`). Uses `gopkg.in/yaml.v3`'s AST (`yaml.Node`) so unknown frontmatter keys and comments are kept intact.
-- **Flat files and page bundles**: opens and saves both `content/posts/<slug>.md` and `content/posts/<slug>/index.md` with immutable slugs and atomic file writes.
-- **Markdown journal mode**: point a workspace at any local folder (`mode: markdown`) to write dated Markdown entries (`YYYY-MM-DD-slug.md`) rendered offline with `goldmark` (GFM + smart typography).
-- **Multiple workspaces**: switch between configured Hugo sites and Markdown journals from the sidebar without restarting the server.
-- **Image uploads**: drag and drop images onto the editor, paste screenshots with `⌘V`, or use the toolbar picker.
-- **Distraction-free layout**: collapsible posts drawer (`⌘\`), Focus Mode (`⌘⇧P`), centre-line scrolling (`⌘⇧T`), and synced light/dark mode (`⌘⇧D`).
+- Compiles into a single Go binary with the frontend embedded (`//go:embed`). No Node runtime, build step, or internet connection needed.
+- Runs `hugo server -D --renderToMemory` in the background, extracts the rendered post and stylesheets, and patches the preview DOM in place so it does not flicker or lose your scroll position.
+- Edits YAML (`---`) and TOML (`+++`) frontmatter (`title`, `description`, `date`, `tags`, `draft`) via simple fields at the top of the page while keeping unknown keys and comments intact.
+- Supports both flat Hugo posts (`content/posts/slug.md`) and page bundles (`content/posts/slug/index.md`), plus custom `content_dir` and `url_prefix` paths.
+- Includes a `mode: markdown` workspace for dated Markdown notes (`YYYY-MM-DD-slug.md`) rendered offline with `goldmark`.
+- Lets you switch between multiple configured workspaces from the sidebar without restarting.
+- Accepts images via drag-and-drop, clipboard paste (`⌘V`), or the file picker.
+- Keeps the writing pane simple: collapsible sidebar (`⌘\`), Focus Mode (`⌘⇧P`), centre-line scrolling (`⌘⇧T`), and synced light/dark mode (`⌘⇧D`).
 
 ## Requirements
 
 - Go 1.22+
-- [Hugo](https://gohugo.io/) installed on `PATH` (only required for `mode: hugo` workspaces)
+- [Hugo](https://gohugo.io/) on `PATH` (only needed for `mode: hugo` workspaces)
 
 ## Install
 
@@ -38,19 +38,20 @@ export PATH="$HOME/go/bin:$PATH"
 
 ## Usage
 
-Run from any directory:
+With no config file, `typewriter` opens the current directory and auto-detects whether it is a Hugo site or a plain Markdown folder:
 
 ```sh
+cd my-hugo-blog
 typewriter
 ```
 
-By default, `typewriter` listens on `http://127.0.0.1:3030`, opens your browser, and stops cleanly (along with any child `hugo` process) on `Ctrl+C`.
-
-To open a local Markdown folder directly without editing config:
+Or pass a directory directly:
 
 ```sh
 typewriter --mode markdown --site ~/Documents/journal
 ```
+
+It listens on `http://127.0.0.1:3030`, opens your browser, and stops cleanly (along with any child `hugo` process) on `Ctrl+C`.
 
 ### CLI flags
 
@@ -69,7 +70,7 @@ Open `http://127.0.0.1:3030` in Safari (**File -> Add to Dock...**) or Chrome (*
 
 ## Configuration
 
-Create `~/.config/typewriter/config.yaml` to configure one or more workspaces:
+Create `~/.config/typewriter/config.yaml` to save named workspaces so you can run `typewriter` from any directory:
 
 ```yaml
 default_workspace: blog
@@ -78,19 +79,22 @@ workspaces:
   - name: blog
     mode: hugo
     path: ~/desktop/personal-website
+    # Optional overrides (auto-detected if omitted):
+    # content_dir: content/posts
+    # url_prefix: /posts
   - name: journal
     mode: markdown
     path: ~/Documents/journal
 ```
 
-When multiple workspaces are configured, a switcher appears at the top of the posts drawer (`⌘\`). Hugo workspaces start lazily the first time you activate them and stay warm when switching back and forth.
+When more than one workspace is configured, a switcher appears at the top of the posts drawer (`⌘\`). Hugo workspaces start lazily the first time you open them and stay warm if you switch back and forth.
 
-### Where uploaded images are saved
+### Uploaded images
 
 Supported formats: `.png`, `.jpg`, `.jpeg`, `.gif`, `.webp`, `.svg`, `.avif` (max 15 MB).
 
-- **Hugo flat post** (`content/posts/<slug>.md`): saved to `static/images/posts/<slug>/<file>`, inserted as `![alt](/images/posts/<slug>/<file>)`.
-- **Hugo page bundle** (`content/posts/<slug>/index.md`): saved beside `index.md`, inserted as `![alt](<file>)`.
+- **Hugo flat post** (`<content_dir>/<slug>.md`): saved to `static/images/<section>/<slug>/<file>`, inserted as `![alt](/images/<section>/<slug>/<file>)`.
+- **Hugo page bundle** (`<content_dir>/<slug>/index.md`): saved beside `index.md`, inserted as `![alt](<file>)`.
 - **Markdown workspace** (`<dir>/<slug>.md`): saved to `<dir>/assets/<slug>/<file>`, inserted as `![alt](assets/<slug>/<file>)`.
 
 ## Keyboard shortcuts
@@ -100,7 +104,7 @@ Supported formats: `.png`, `.jpg`, `.jpeg`, `.gif`, `.webp`, `.svg`, `.avif` (ma
 | `⌘ \` | Toggle posts drawer |
 | `⌘ ⇧ P` | Focus Mode (hide preview) |
 | `⌘ ⇧ T` | Toggle centre-line scrolling |
-| `⌘ ⇧ M` | Toggle raw YAML frontmatter |
+| `⌘ ⇧ M` | Toggle raw frontmatter |
 | `⌘ ⇧ D` | Switch light / dark theme |
 | `⌘ S` | Save immediately |
 | `⌘ B` / `⌘ I` / `⌘ K` / `⌘ E` | Bold, italic, link, inline code |
@@ -111,13 +115,13 @@ Supported formats: `.png`, `.jpg`, `.jpeg`, `.gif`, `.webp`, `.svg`, `.avif` (ma
 typewriter/
 ├── cmd/typewriter/     # CLI flags, config wiring, browser launch, graceful shutdown
 ├── internal/
-│   ├── config/         # YAML config loader and workspace resolver
+│   ├── config/         # YAML config loader, auto-detection, and workspace resolver
 │   ├── hugo/           # Supervised hugo server, rebuild watcher, HTML extractor, proxy
 │   ├── markdown/       # Offline goldmark (GFM) renderer and local asset server
 │   ├── preview/        # Shared Preview model used by both Hugo and Markdown renderers
 │   ├── server/         # net/http JSON API, workspace manager, multipart asset uploads
 │   ├── web/            # //go:embed frontend assets (HTML, CSS, vanilla JS, DOM morpher)
-│   └── workspace/      # Workspace interface, Hugo & Markdown stores, AST YAML frontmatter
+│   └── workspace/      # Workspace interface, Hugo & Markdown stores, YAML/TOML frontmatter
 └── notes/              # Go learning notes based on this codebase
 ```
 
@@ -133,14 +137,4 @@ make install    # build and install ~/go/bin/typewriter
 
 For extended linting locally, install `golangci-lint` (`brew install golangci-lint`).
 
-If you are learning Go, see [notes/understanding-go.md](notes/understanding-go.md) for a package-by-package walkthrough of the Go patterns used in this repo.
-
-## Roadmap (v3)
-
-Planned improvements to make `typewriter` easier to drop into any setup:
-
-- Zero-config current-directory detection (auto-detect Hugo vs plain Markdown in `.` when no `config.yaml` exists)
-- Configurable `content_dir` (default `content/posts`) and `url_prefix` (default `/posts`) per Hugo workspace
-- TOML (`+++`) frontmatter support alongside YAML (`---`)
-- Cross-platform Windows process lifecycle (`proc_unix.go` / `proc_windows.go`) and browser launch
-- Expanded tests: concurrent `Manager.Activate`, `cmd/typewriter` unit tests, `morph.js` DOM patching tests, and CRLF / frontmatter `slug:` edge cases
+If you are learning Go, see [notes/understanding-go.md](notes/understanding-go.md) for a walkthrough of the Go patterns used in this repo.
