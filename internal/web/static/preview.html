@@ -1,0 +1,137 @@
+<!DOCTYPE html>
+<html lang="en-gb" data-theme="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Preview</title>
+  <style id="typewriter-preview-base">
+    html, body {
+      margin: 0;
+      min-height: 100%;
+    }
+    body {
+      overflow-y: auto;
+      -webkit-font-smoothing: antialiased;
+    }
+    /* Match PaperMod single-page breathing room without site header/footer chrome */
+    .main.typewriter-preview-main {
+      min-height: auto !important;
+      padding-top: 2.25rem !important;
+      padding-bottom: 5rem !important;
+    }
+    .typewriter-preview-empty {
+      max-width: 42ch;
+      margin: 18vh auto 0;
+      text-align: center;
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif;
+      color: #888;
+      line-height: 1.6;
+      font-size: 0.95rem;
+    }
+  </style>
+</head>
+<body class="single">
+  <main class="main typewriter-preview-main">
+    <div id="preview-mount">
+      <div class="typewriter-preview-empty">Live Hugo preview will appear here as you write.</div>
+    </div>
+  </main>
+
+  <script type="module">
+    import { morphChildren } from '/morph.js';
+
+    const mount = document.getElementById('preview-mount');
+    let currentStylesheets = [];
+    let currentInlineCSS = [];
+
+    function syncStylesheets(hrefs) {
+      const next = Array.isArray(hrefs) ? hrefs : [];
+      if (next.length === currentStylesheets.length && next.every((h, i) => h === currentStylesheets[i])) {
+        return;
+      }
+      currentStylesheets = next;
+
+      const existing = new Map();
+      for (const el of document.head.querySelectorAll('link[data-hugo-style]')) {
+        existing.set(el.getAttribute('href'), el);
+      }
+
+      const keep = new Set(next);
+      for (const [href, el] of existing) {
+        if (!keep.has(href)) el.remove();
+      }
+
+      const baseStyle = document.getElementById('typewriter-preview-base');
+      for (const href of next) {
+        if (!existing.has(href)) {
+          const link = document.createElement('link');
+          link.rel = 'stylesheet';
+          link.href = href;
+          link.dataset.hugoStyle = '1';
+          document.head.insertBefore(link, baseStyle);
+        }
+      }
+    }
+
+    function syncInlineCSS(blocks) {
+      const next = Array.isArray(blocks) ? blocks : [];
+      if (next.length === currentInlineCSS.length && next.every((css, i) => css === currentInlineCSS[i])) {
+        return;
+      }
+      currentInlineCSS = next;
+
+      for (const el of document.head.querySelectorAll('style[data-hugo-inline]')) {
+        el.remove();
+      }
+
+      const baseStyle = document.getElementById('typewriter-preview-base');
+      for (const css of next) {
+        const style = document.createElement('style');
+        style.dataset.hugoInline = '1';
+        style.textContent = css;
+        document.head.insertBefore(style, baseStyle);
+      }
+    }
+
+    function setTheme(theme) {
+      const resolved = theme === 'dark' ? 'dark' : 'light';
+      document.documentElement.setAttribute('data-theme', resolved);
+      document.documentElement.style.colorScheme = resolved;
+      // PaperMod v7+ uses html[data-theme="dark"]; older builds also check body.dark.
+      document.body.classList.toggle('dark', resolved === 'dark');
+    }
+
+    // Open external links in a new tab instead of replacing the preview frame;
+    // keep in-page #heading anchors scrolling smoothly inside the preview.
+    document.addEventListener('click', (event) => {
+      const link = event.target.closest('a[href]');
+      if (!link) return;
+      const href = link.getAttribute('href') || '';
+      if (href.startsWith('#')) {
+        return;
+      }
+      event.preventDefault();
+      window.open(link.href, '_blank', 'noopener,noreferrer');
+    });
+
+    window.typewriterPreview = {
+      setTheme,
+      apply({ articleHtml, stylesheets, inlineCss, theme }) {
+        if (theme) setTheme(theme);
+        syncStylesheets(stylesheets);
+        syncInlineCSS(inlineCss);
+        morphChildren(mount, articleHtml || '<div class="typewriter-preview-empty">No content yet.</div>');
+      },
+      showMessage(message, theme) {
+        if (theme) setTheme(theme);
+        const p = document.createElement('div');
+        p.className = 'typewriter-preview-empty';
+        p.textContent = message;
+        mount.replaceChildren(p);
+      },
+    };
+
+    window.parent?.postMessage({ type: 'typewriter-preview-ready' }, window.location.origin);
+  </script>
+</body>
+</html>

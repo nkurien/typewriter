@@ -1,0 +1,250 @@
+<!DOCTYPE html>
+<html lang="en-gb">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <script>
+    try {
+      const saved = localStorage.getItem('color-scheme');
+      if (saved === 'light' || saved === 'dark') {
+        document.querySelector('meta[name="color-scheme"]').content = saved;
+      }
+    } catch {}
+  </script>
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="typewriter">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <link rel="icon" type="image/svg+xml" href="/icon.svg">
+  <link rel="manifest" href="/manifest.json">
+  <title>typewriter</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <div id="app" class="app-shell">
+    <header class="topbar" aria-label="Workspace controls">
+      <div class="topbar-group">
+        <button id="btn-drawer" class="icon-btn" type="button" aria-label="Toggle posts drawer" aria-expanded="false" title="Posts (⌘\)">
+          <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+            <rect x="2" y="2.5" width="12" height="11" rx="2" stroke="currentColor" stroke-width="1.4"/>
+            <path d="M6 2.5v11" stroke="currentColor" stroke-width="1.4"/>
+          </svg>
+        </button>
+        <span id="post-path-label" class="post-path" title="Post file path"></span>
+      </div>
+
+      <div class="topbar-group topbar-right">
+        <span id="save-status" class="save-status" role="status" aria-live="polite">Saved</span>
+
+        <button id="btn-typewriter" class="text-btn" type="button" aria-pressed="false" title="Keep the line you are typing centred on screen (⌘⇧T)">
+          <span class="btn-label">Centre line</span>
+        </button>
+
+        <button id="btn-focus" class="text-btn" type="button" aria-pressed="false" title="Hide preview for distraction-free writing (⌘⇧P)">
+          <span class="btn-label">Focus</span>
+        </button>
+
+        <button id="btn-theme" class="icon-btn theme-btn" type="button" aria-label="Switch colour theme" title="Switch light / dark theme (⌘⇧D)">
+          <svg class="icon-moon" width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+            <path d="M13.2 9.8A5.5 5.5 0 0 1 6.2 2.8a5.5 5.5 0 1 0 7 7Z" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/>
+          </svg>
+          <svg class="icon-sun" width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+            <circle cx="8" cy="8" r="3" stroke="currentColor" stroke-width="1.4"/>
+            <path d="M8 1.8v1.4M8 12.8v1.4M1.8 8h1.4M12.8 8h1.4M3.6 3.6l1 1M11.4 11.4l1 1M12.4 3.6l-1 1M4.6 11.4l-1 1" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>
+          </svg>
+        </button>
+
+        <button id="btn-help" class="icon-btn" type="button" popovertarget="markdown-guide" aria-label="Markdown guide and shortcuts" title="Markdown cheat-sheet & shortcuts">
+          <svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+            <circle cx="8" cy="8" r="6" stroke="currentColor" stroke-width="1.4"/>
+            <path d="M6.4 6.2a1.7 1.7 0 0 1 3.2.7c0 1.1-1.6 1.4-1.6 2.5" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>
+            <circle cx="8" cy="11.6" r="0.8" fill="currentColor"/>
+          </svg>
+        </button>
+      </div>
+    </header>
+
+    <div class="workspace-body">
+      <aside id="drawer" class="drawer" aria-label="Posts">
+        <div class="drawer-head">
+          <button id="btn-new-post" class="new-post-btn" type="button">
+            <span>+ New post</span>
+          </button>
+          <input id="drawer-search" class="drawer-search" type="search" placeholder="Filter posts…" aria-label="Filter posts">
+          <div class="drawer-filters" role="group" aria-label="Filter by status">
+            <button type="button" class="filter-pill is-active" data-filter="all">All</button>
+            <button type="button" class="filter-pill" data-filter="draft">Drafts</button>
+            <button type="button" class="filter-pill" data-filter="published">Published</button>
+          </div>
+        </div>
+
+        <ul id="post-list" class="post-list" aria-label="Post list"></ul>
+
+        <div class="drawer-foot">
+          <span id="workspace-site-path" class="drawer-site-path"></span>
+        </div>
+      </aside>
+
+      <main class="split-view">
+        <section id="editor-pane" class="editor-pane" aria-label="Markdown editor">
+          <div id="empty-state" class="empty-state" hidden>
+            <h1>A quiet room for writing.</h1>
+            <p>Create your first draft or open the posts drawer to continue writing.</p>
+            <button id="btn-empty-new" class="primary-btn" type="button">+ New post</button>
+          </div>
+
+          <div id="editor-document" class="editor-document">
+            <div class="editor-scroll" id="editor-scroll">
+              <div class="editor-column">
+                <section class="frontmatter" aria-label="Post metadata">
+                  <div id="structured-frontmatter">
+                    <textarea
+                      id="field-title"
+                      class="title-input"
+                      rows="1"
+                      placeholder="Post title"
+                      aria-label="Post title"
+                      spellcheck="true"
+                    ></textarea>
+
+                    <textarea
+                      id="field-description"
+                      class="description-input"
+                      rows="1"
+                      placeholder="Short subtitle or description (shown under the title)…"
+                      aria-label="Post description"
+                      spellcheck="true"
+                    ></textarea>
+
+                    <div class="meta-bar">
+                      <label class="meta-item meta-date-wrap" title="Publication date">
+                        <span class="sr-only">Date</span>
+                        <input id="field-date" class="meta-date" type="date" aria-label="Publication date">
+                      </label>
+
+                      <div class="status-toggle" role="group" aria-label="Publication status">
+                        <button id="status-draft" type="button" class="status-opt" data-draft="true">Draft</button>
+                        <button id="status-published" type="button" class="status-opt" data-draft="false">Published</button>
+                      </div>
+
+                      <div class="tags-editor" id="tags-editor" aria-label="Tags">
+                        <div id="tag-chips" class="tag-chips"></div>
+                        <input id="tag-input" class="tag-input" type="text" placeholder="Add tag…" aria-label="Add tag">
+                      </div>
+
+                      <div class="meta-actions">
+                        <button id="btn-raw-yaml" class="quiet-link" type="button" title="Toggle raw YAML frontmatter (⌘⇧M)">YAML</button>
+                        <button id="btn-delete-post" class="quiet-link quiet-danger" type="button" title="Delete this post">Delete</button>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div id="raw-yaml-wrap" class="raw-yaml-wrap" hidden>
+                    <div class="raw-yaml-header">
+                      <span class="raw-yaml-label">Raw YAML frontmatter</span>
+                      <button id="btn-structured-yaml" class="quiet-link" type="button">Done (⌘⇧M)</button>
+                    </div>
+                    <textarea id="field-raw-yaml" class="raw-yaml-input" spellcheck="false" aria-label="Raw YAML frontmatter"></textarea>
+                    <p id="raw-yaml-error" class="raw-yaml-error" role="alert" hidden></p>
+                  </div>
+                </section>
+
+                <hr class="doc-divider" aria-hidden="true">
+
+                <textarea
+                  id="field-body"
+                  class="body-input"
+                  placeholder="Start writing…"
+                  aria-label="Post Markdown content"
+                  spellcheck="true"
+                ></textarea>
+              </div>
+            </div>
+
+            <footer class="editor-footer" aria-label="Formatting and word count">
+              <div class="format-bar" role="toolbar" aria-label="Markdown formatting helpers">
+                <button type="button" class="fmt-btn" data-fmt="h2" title="Section heading (##)">H2</button>
+                <button type="button" class="fmt-btn" data-fmt="h3" title="Sub-heading (###)">H3</button>
+                <button type="button" class="fmt-btn" data-fmt="bold" title="Bold (⌘B)"><strong>B</strong></button>
+                <button type="button" class="fmt-btn" data-fmt="italic" title="Italic (⌘I)"><em>I</em></button>
+                <button type="button" class="fmt-btn" data-fmt="link" title="Insert link (⌘K)">Link</button>
+                <button type="button" class="fmt-btn" data-fmt="quote" title="Blockquote (>)">Quote</button>
+                <button type="button" class="fmt-btn" data-fmt="list" title="Bullet list (-)">List</button>
+                <button type="button" class="fmt-btn" data-fmt="code" title="Inline code (`)">Code</button>
+              </div>
+              <div id="word-stats" class="word-stats">0 words</div>
+            </footer>
+          </div>
+        </section>
+
+        <div id="split-divider" class="split-divider" role="separator" aria-orientation="vertical" aria-label="Resize editor and preview" tabindex="0"></div>
+
+        <section id="preview-pane" class="preview-pane" aria-label="Live Hugo preview">
+          <iframe id="preview-frame" class="preview-frame" src="/preview.html" title="Live PaperMod post preview"></iframe>
+        </section>
+      </main>
+    </div>
+  </div>
+
+  <!-- Quiet Markdown cheat-sheet & keyboard shortcuts popover -->
+  <div id="markdown-guide" class="guide-popover" popover>
+    <div class="guide-head">
+      <h2>Writing &amp; Markdown Guide</h2>
+      <button type="button" class="icon-btn" popovertarget="markdown-guide" popovertargetaction="hide" aria-label="Close guide">✕</button>
+    </div>
+    <div class="guide-grid">
+      <div>
+        <h3>Markdown basics</h3>
+        <dl class="guide-list">
+          <div><dt><code>## Heading</code></dt><dd>Section heading</dd></div>
+          <div><dt><code>**bold**</code></dt><dd>Bold text (⌘B)</dd></div>
+          <div><dt><code>*italic*</code></dt><dd>Italic text (⌘I)</dd></div>
+          <div><dt><code>[label](url)</code></dt><dd>Link (⌘K)</dd></div>
+          <div><dt><code>&gt; quote</code></dt><dd>Blockquote</dd></div>
+          <div><dt><code>- item</code></dt><dd>Bullet list</dd></div>
+          <div><dt><code>`code`</code></dt><dd>Inline code (⌘E)</dd></div>
+        </dl>
+      </div>
+      <div>
+        <h3>Shortcuts</h3>
+        <dl class="guide-list">
+          <div><dt><kbd>⌘ \</kbd></dt><dd>Toggle posts drawer</dd></div>
+          <div><dt><kbd>⌘ ⇧ P</kbd></dt><dd>Focus mode (hide preview)</dd></div>
+          <div><dt><kbd>⌘ ⇧ T</kbd></dt><dd>Centre active line</dd></div>
+          <div><dt><kbd>⌘ ⇧ M</kbd></dt><dd>Raw YAML frontmatter</dd></div>
+          <div><dt><kbd>⌘ ⇧ D</kbd></dt><dd>Light / dark theme</dd></div>
+          <div><dt><kbd>⌘ S</kbd></dt><dd>Save immediately</dd></div>
+        </dl>
+      </div>
+    </div>
+  </div>
+
+  <!-- Native modal dialog: New Post -->
+  <dialog id="new-post-dialog" class="modal-dialog" closedby="any" aria-labelledby="new-post-title">
+    <h1 id="new-post-title">New draft</h1>
+    <form method="dialog" id="new-post-form" class="modal-form">
+      <label class="modal-field">
+        <span>Title</span>
+        <input id="new-post-input" type="text" placeholder="e.g. Notes on calm software" autocomplete="off" autofocus required>
+      </label>
+      <p id="new-post-slug-preview" class="slug-preview">content/posts/untitled.md</p>
+      <div class="modal-actions">
+        <button id="btn-cancel-new" type="button" class="secondary-btn">Cancel</button>
+        <button type="submit" value="create" class="primary-btn">Create draft</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Native modal dialog: Delete Post -->
+  <dialog id="delete-post-dialog" class="modal-dialog" closedby="any" aria-labelledby="delete-post-title">
+    <h1 id="delete-post-title">Delete this post?</h1>
+    <p id="delete-post-message" class="modal-copy">This removes the Markdown file from disk.</p>
+    <form method="dialog" class="modal-actions">
+      <button type="submit" value="cancel" class="secondary-btn" autofocus>Cancel</button>
+      <button type="submit" value="delete" class="danger-btn">Delete</button>
+    </form>
+  </dialog>
+
+  <script type="module" src="/app.js"></script>
+</body>
+</html>

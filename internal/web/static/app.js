@@ -1,0 +1,974 @@
+const STORAGE = {
+  lastSlug: 'typewriter.lastSlug',
+  colorScheme: 'color-scheme',
+  focusMode: 'typewriter.focusMode',
+  typewriterMode: 'typewriter.typewriterMode',
+  splitRatio: 'typewriter.splitRatio',
+};
+
+const state = {
+  posts: [],
+  currentPost: null,
+  tags: [],
+  draft: true,
+  rawYAMLMode: false,
+  filterStatus: 'all',
+  filterQuery: '',
+  dirty: false,
+  saving: false,
+  saveQueued: false,
+  saveTimer: null,
+  typingTimer: null,
+  previewReady: false,
+  pendingPreview: null,
+};
+
+const els = {
+  app: document.getElementById('app'),
+  btnDrawer: document.getElementById('btn-drawer'),
+  postPath: document.getElementById('post-path-label'),
+  saveStatus: document.getElementById('save-status'),
+  btnTypewriter: document.getElementById('btn-typewriter'),
+  btnFocus: document.getElementById('btn-focus'),
+  btnTheme: document.getElementById('btn-theme'),
+  drawerSearch: document.getElementById('drawer-search'),
+  drawerFilters: document.querySelectorAll('.filter-pill'),
+  postList: document.getElementById('post-list'),
+  workspaceSitePath: document.getElementById('workspace-site-path'),
+  btnNewPost: document.getElementById('btn-new-post'),
+  btnEmptyNew: document.getElementById('btn-empty-new'),
+  emptyState: document.getElementById('empty-state'),
+  editorDoc: document.getElementById('editor-document'),
+  editorScroll: document.getElementById('editor-scroll'),
+  structuredFM: document.getElementById('structured-frontmatter'),
+  rawYAMLWrap: document.getElementById('raw-yaml-wrap'),
+  fieldTitle: document.getElementById('field-title'),
+  fieldDescription: document.getElementById('field-description'),
+  fieldDate: document.getElementById('field-date'),
+  statusDraft: document.getElementById('status-draft'),
+  statusPublished: document.getElementById('status-published'),
+  tagChips: document.getElementById('tag-chips'),
+  tagInput: document.getElementById('tag-input'),
+  btnRawYAML: document.getElementById('btn-raw-yaml'),
+  btnStructuredYAML: document.getElementById('btn-structured-yaml'),
+  fieldRawYAML: document.getElementById('field-raw-yaml'),
+  rawYAMLError: document.getElementById('raw-yaml-error'),
+  btnDeletePost: document.getElementById('btn-delete-post'),
+  fieldBody: document.getElementById('field-body'),
+  wordStats: document.getElementById('word-stats'),
+  formatButtons: document.querySelectorAll('.fmt-btn'),
+  splitDivider: document.getElementById('split-divider'),
+  previewFrame: document.getElementById('preview-frame'),
+  newPostDialog: document.getElementById('new-post-dialog'),
+  newPostInput: document.getElementById('new-post-input'),
+  newPostSlugPreview: document.getElementById('new-post-slug-preview'),
+  deletePostDialog: document.getElementById('delete-post-dialog'),
+  deletePostMessage: document.getElementById('delete-post-message'),
+};
+
+const colorSchemeMeta = document.querySelector('meta[name="color-scheme"]');
+const prefersDarkQuery = window.matchMedia('(prefers-color-scheme: dark)');
+
+// ---------- Theme (two-state color-scheme toggle synced with PaperMod preview) ----------
+
+function getSystemScheme() {
+  return prefersDarkQuery.matches ? 'dark' : 'light';
+}
+
+function getStoredScheme() {
+  try {
+    const v = localStorage.getItem(STORAGE.colorScheme);
+    return v === 'light' || v === 'dark' ? v : null;
+  } catch {
+    return null;
+  }
+}
+
+function getResolvedScheme() {
+  return getStoredScheme() ?? getSystemScheme();
+}
+
+function applyColorScheme(storedValue) {
+  colorSchemeMeta.content = storedValue ?? 'light dark';
+  const resolved = storedValue ?? getSystemScheme();
+  syncPreviewTheme(resolved);
+}
+
+function toggleColorScheme() {
+  const current = getResolvedScheme();
+  const target = current === 'dark' ? 'light' : 'dark';
+  const system = getSystemScheme();
+
+  try {
+    if (target === system) {
+      localStorage.removeItem(STORAGE.colorScheme);
+      applyColorScheme(null);
+    } else {
+      localStorage.setItem(STORAGE.colorScheme, target);
+      applyColorScheme(target);
+    }
+  } catch {
+    applyColorScheme(target);
+  }
+}
+
+function syncPreviewTheme(resolved) {
+  if (state.previewReady && els.previewFrame.contentWindow?.typewriterPreview) {
+    els.previewFrame.contentWindow.typewriterPreview.setTheme(resolved);
+  }
+}
+
+prefersDarkQuery.addEventListener('change', () => {
+  // Never clear a stored override; only re-sync the preview iframe if following system.
+  syncPreviewTheme(getResolvedScheme());
+});
+
+window.addEventListener('storage', (e) => {
+  if (e.key === STORAGE.colorScheme) {
+    applyColorScheme(getStoredScheme());
+  }
+});
+
+// ---------- API helpers ----------
+
+async function api(path, options = {}) {
+  const res = await fetch(path, {
+    headers: { 'Content-Type': 'application/json', ...(options.headers || {}) },
+    ...options,
+  });
+  if (res.status === 204) return null;
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error(data.error || `Request failed (${res.status})`);
+  }
+  return data;
+}
+
+// ---------- Posts loading & drawer ----------
+
+async function loadMeta() {
+  try {
+    const info = await api('/api/meta');
+    els.workspaceSitePath.textContent = info.sitePath || '';
+    els.workspaceSitePath.title = info.sitePath || '';
+  } catch {
+    // Non-critical metadata.
+  }
+}
+
+async function loadPosts(selectSlug = null) {
+  const data = await api('/api/posts');
+  state.posts = Array.isArray(data.posts) ? data.posts : [];
+  renderPostList();
+
+  if (state.posts.length === 0) {
+    showEmptyState();
+    return;
+  }
+
+  let targetSlug = selectSlug;
+  if (!targetSlug) {
+    try {
+      const saved = localStorage.getItem(STORAGE.lastSlug);
+      if (saved && state.posts.some((p) => p.slug === saved)) {
+        targetSlug = saved;
+      }
+    } catch {}
+  }
+  if (!targetSlug) {
+    targetSlug = state.posts[0].slug;
+  }
+
+  await openPost(targetSlug);
+}
+
+function showEmptyState() {
+  state.currentPost = null;
+  els.emptyState.hidden = false;
+  els.editorDoc.hidden = true;
+  els.postPath.textContent = '';
+  document.title = 'typewriter';
+  showPreviewMessage('Create a new draft to start writing.');
+}
+
+async function openPost(slug) {
+  if (state.dirty && state.currentPost && state.currentPost.slug !== slug) {
+    await flushSave();
+  }
+
+  const post = await api(`/api/posts/${encodeURIComponent(slug)}`);
+  state.currentPost = post;
+  state.dirty = false;
+  state.rawYAMLMode = false;
+
+  els.emptyState.hidden = true;
+  els.editorDoc.hidden = false;
+  els.structuredFM.hidden = false;
+  els.rawYAMLWrap.hidden = true;
+  els.rawYAMLError.hidden = true;
+
+  populateEditor(post);
+  renderPostList();
+  setSaveStatus('Saved');
+
+  try {
+    localStorage.setItem(STORAGE.lastSlug, post.slug);
+  } catch {}
+
+  els.editorScroll.scrollTop = 0;
+  await refreshPreview(post.slug, 0);
+}
+
+function populateEditor(post) {
+  els.fieldTitle.value = post.title || '';
+  els.fieldDescription.value = post.description || '';
+  els.fieldDate.value = post.date || '';
+  els.fieldBody.value = post.body || '';
+  els.fieldRawYAML.value = post.rawFrontmatter || '';
+
+  state.draft = Boolean(post.draft);
+  state.tags = Array.isArray(post.tags) ? [...post.tags] : [];
+
+  syncStatusToggle();
+  renderTagChips();
+  updateWordStats();
+  autoResizeFallbackAll();
+
+  const relPath = post.isBundle
+    ? `content/posts/${post.slug}/index.md`
+    : `content/posts/${post.slug}.md`;
+  els.postPath.textContent = relPath;
+  document.title = `${post.title || post.slug} — typewriter`;
+}
+
+function renderPostList() {
+  const q = state.filterQuery.trim().toLowerCase();
+  const filtered = state.posts.filter((p) => {
+    if (state.filterStatus === 'draft' && !p.draft) return false;
+    if (state.filterStatus === 'published' && p.draft) return false;
+    if (!q) return true;
+    const hay = `${p.title} ${p.slug} ${(p.tags || []).join(' ')}`.toLowerCase();
+    return hay.includes(q);
+  });
+
+  els.postList.replaceChildren();
+  if (filtered.length === 0) {
+    const empty = document.createElement('li');
+    empty.style.padding = '16px 10px';
+    empty.style.fontSize = '12.5px';
+    empty.style.color = 'var(--ink-muted)';
+    empty.textContent = state.posts.length === 0 ? 'No posts yet.' : 'No matching posts.';
+    els.postList.appendChild(empty);
+    return;
+  }
+
+  for (const post of filtered) {
+    const li = document.createElement('li');
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'post-item';
+    if (state.currentPost && state.currentPost.slug === post.slug) {
+      btn.classList.add('is-selected');
+    }
+
+    const title = document.createElement('span');
+    title.className = 'post-item-title';
+    title.textContent = post.title || post.slug;
+
+    const meta = document.createElement('span');
+    meta.className = 'post-item-meta';
+
+    if (post.draft) {
+      const badge = document.createElement('span');
+      badge.className = 'draft-badge';
+      badge.textContent = 'Draft';
+      meta.appendChild(badge);
+    }
+
+    const dateSpan = document.createElement('span');
+    dateSpan.textContent = post.date || 'No date';
+    meta.appendChild(dateSpan);
+
+    if (post.wordCount > 0) {
+      const words = document.createElement('span');
+      words.textContent = `· ${post.wordCount}w`;
+      meta.appendChild(words);
+    }
+
+    btn.append(title, meta);
+    btn.addEventListener('click', () => {
+      openPost(post.slug).catch((err) => setSaveStatus(err.message, true));
+    });
+    li.appendChild(btn);
+    els.postList.appendChild(li);
+  }
+}
+
+// ---------- Autosave & Live Preview ----------
+
+function scheduleSave(delayMs = 200) {
+  if (!state.currentPost) return;
+  state.dirty = true;
+  setSaveStatus('Editing…');
+
+  clearTimeout(state.saveTimer);
+  state.saveTimer = setTimeout(() => {
+    flushSave();
+  }, delayMs);
+}
+
+async function flushSave() {
+  clearTimeout(state.saveTimer);
+  state.saveTimer = null;
+
+  if (!state.currentPost || !state.dirty) return;
+
+  if (state.saving) {
+    state.saveQueued = true;
+    return;
+  }
+
+  state.saving = true;
+  state.dirty = false;
+  setSaveStatus('Saving…');
+
+  const slug = state.currentPost.slug;
+  const payload = {
+    title: els.fieldTitle.value.trim() || state.currentPost.slug,
+    date: els.fieldDate.value,
+    draft: state.draft,
+    tags: state.tags,
+    description: els.fieldDescription.value,
+    body: els.fieldBody.value,
+    useRawYaml: state.rawYAMLMode,
+    rawFrontmatter: els.fieldRawYAML.value,
+  };
+
+  try {
+    const result = await api(`/api/posts/${encodeURIComponent(slug)}`, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    });
+
+    const saved = result.post;
+    state.currentPost = saved;
+    if (!state.rawYAMLMode) {
+      els.fieldRawYAML.value = saved.rawFrontmatter || '';
+    } else {
+      // Keep structured controls in sync after a valid raw YAML edit.
+      els.fieldTitle.value = saved.title || '';
+      els.fieldDescription.value = saved.description || '';
+      els.fieldDate.value = saved.date || '';
+      state.draft = Boolean(saved.draft);
+      state.tags = Array.isArray(saved.tags) ? [...saved.tags] : [];
+      syncStatusToggle();
+      renderTagChips();
+    }
+    els.rawYAMLError.hidden = true;
+    document.title = `${saved.title || saved.slug} — typewriter`;
+
+    // Update summary in drawer list without refetching all files.
+    const idx = state.posts.findIndex((p) => p.slug === saved.slug);
+    if (idx >= 0) {
+      state.posts[idx] = { ...state.posts[idx], ...saved };
+      renderPostList();
+    }
+
+    setSaveStatus('Saved');
+    await refreshPreview(saved.slug, result.buildGen || 0);
+  } catch (err) {
+    setSaveStatus('Save error', true);
+    if (state.rawYAMLMode) {
+      els.rawYAMLError.textContent = err.message;
+      els.rawYAMLError.hidden = false;
+    }
+  } finally {
+    state.saving = false;
+    if (state.saveQueued || state.dirty) {
+      state.saveQueued = false;
+      if (state.dirty) {
+        flushSave();
+      }
+    }
+  }
+}
+
+let previewSeq = 0;
+
+async function refreshPreview(slug, afterGen) {
+  const seq = ++previewSeq;
+  try {
+    const query = afterGen ? `?after=${afterGen}` : '';
+    const preview = await api(`/api/preview/${encodeURIComponent(slug)}${query}`);
+    if (seq !== previewSeq) return; // Discard stale responses.
+
+    const payload = { ...preview, theme: getResolvedScheme() };
+    if (state.previewReady && els.previewFrame.contentWindow?.typewriterPreview) {
+      els.previewFrame.contentWindow.typewriterPreview.apply(payload);
+    } else {
+      state.pendingPreview = payload;
+    }
+  } catch (err) {
+    if (seq !== previewSeq) return;
+    showPreviewMessage(`Preview unavailable: ${err.message}`);
+  }
+}
+
+function showPreviewMessage(msg) {
+  if (state.previewReady && els.previewFrame.contentWindow?.typewriterPreview) {
+    els.previewFrame.contentWindow.typewriterPreview.showMessage(msg, getResolvedScheme());
+  }
+}
+
+window.addEventListener('message', (event) => {
+  if (event.origin !== window.location.origin) return;
+  if (event.data?.type === 'typewriter-preview-ready') {
+    state.previewReady = true;
+    syncPreviewTheme(getResolvedScheme());
+    if (state.pendingPreview) {
+      els.previewFrame.contentWindow.typewriterPreview.apply(state.pendingPreview);
+      state.pendingPreview = null;
+    }
+  }
+});
+
+function setSaveStatus(text, isError = false) {
+  els.saveStatus.textContent = text;
+  els.saveStatus.classList.toggle('is-error', isError);
+}
+
+// ---------- Frontmatter controls ----------
+
+function syncStatusToggle() {
+  els.statusDraft.classList.toggle('is-active', state.draft);
+  els.statusPublished.classList.toggle('is-active', !state.draft);
+  els.statusDraft.setAttribute('aria-pressed', String(state.draft));
+  els.statusPublished.setAttribute('aria-pressed', String(!state.draft));
+}
+
+function renderTagChips() {
+  els.tagChips.replaceChildren();
+  state.tags.forEach((tag, index) => {
+    const chip = document.createElement('span');
+    chip.className = 'tag-chip';
+
+    const label = document.createElement('span');
+    label.textContent = tag;
+
+    const removeBtn = document.createElement('button');
+    removeBtn.type = 'button';
+    removeBtn.textContent = '×';
+    removeBtn.setAttribute('aria-label', `Remove tag ${tag}`);
+    removeBtn.addEventListener('click', () => {
+      state.tags.splice(index, 1);
+      renderTagChips();
+      scheduleSave(80);
+    });
+
+    chip.append(label, removeBtn);
+    els.tagChips.appendChild(chip);
+  });
+}
+
+function addTagFromInput() {
+  const raw = els.tagInput.value.trim().replace(/,+$/, '').trim();
+  if (!raw) return;
+  if (!state.tags.includes(raw)) {
+    state.tags.push(raw);
+    renderTagChips();
+    scheduleSave(80);
+  }
+  els.tagInput.value = '';
+}
+
+function toggleRawYAML(force) {
+  if (!state.currentPost) return;
+  const next = typeof force === 'boolean' ? force : !state.rawYAMLMode;
+  state.rawYAMLMode = next;
+  els.structuredFM.hidden = next;
+  els.rawYAMLWrap.hidden = !next;
+  els.rawYAMLError.hidden = true;
+  if (next) {
+    els.fieldRawYAML.value = state.currentPost.rawFrontmatter || '';
+    autoResizeFallback(els.fieldRawYAML);
+    els.fieldRawYAML.focus();
+  } else {
+    els.fieldTitle.focus();
+  }
+}
+
+// ---------- Word count & reading time ----------
+
+function updateWordStats() {
+  const text = els.fieldBody.value.trim();
+  const words = text ? text.split(/\s+/).length : 0;
+  if (words === 0) {
+    els.wordStats.textContent = '0 words';
+    return;
+  }
+  const mins = Math.max(1, Math.ceil(words / 200));
+  els.wordStats.textContent = `${words.toLocaleString()} ${words === 1 ? 'word' : 'words'} · ${mins} min read`;
+}
+
+// ---------- Quiet typing chrome fade & Typewriter scroll ----------
+
+function markTypingActive() {
+  els.app.classList.add('is-typing');
+  clearTimeout(state.typingTimer);
+  state.typingTimer = setTimeout(() => {
+    els.app.classList.remove('is-typing');
+  }, 1600);
+}
+
+const caretMirror = document.createElement('div');
+caretMirror.setAttribute('aria-hidden', 'true');
+caretMirror.style.cssText = 'position:fixed;top:-9999px;left:-9999px;visibility:hidden;white-space:pre-wrap;word-wrap:break-word;pointer-events:none;';
+document.body.appendChild(caretMirror);
+
+function centerActiveLine() {
+  if (!els.app.classList.contains('typewriter-mode')) return;
+  const ta = els.fieldBody;
+  if (document.activeElement !== ta) return;
+
+  const cs = getComputedStyle(ta);
+  caretMirror.style.width = `${ta.clientWidth}px`;
+  caretMirror.style.font = cs.font;
+  caretMirror.style.lineHeight = cs.lineHeight;
+  caretMirror.style.letterSpacing = cs.letterSpacing;
+  caretMirror.style.padding = cs.padding;
+
+  const beforeCaret = ta.value.slice(0, ta.selectionStart);
+  caretMirror.textContent = beforeCaret;
+  const marker = document.createElement('span');
+  marker.textContent = '\u200b';
+  caretMirror.appendChild(marker);
+
+  const caretOffsetInTextarea = marker.offsetTop;
+  const container = els.editorScroll;
+  const targetScrollTop = ta.offsetTop + caretOffsetInTextarea - container.clientHeight * 0.45;
+  container.scrollTo({ top: Math.max(0, targetScrollTop), behavior: 'smooth' });
+}
+
+// ---------- Fallback textarea auto-resize (for browsers without field-sizing: content) ----------
+
+const supportsFieldSizing = CSS.supports('field-sizing', 'content');
+
+function autoResizeFallback(el) {
+  if (supportsFieldSizing || !el) return;
+  el.style.height = 'auto';
+  el.style.height = `${el.scrollHeight}px`;
+}
+
+function autoResizeFallbackAll() {
+  if (supportsFieldSizing) return;
+  autoResizeFallback(els.fieldTitle);
+  autoResizeFallback(els.fieldDescription);
+  autoResizeFallback(els.fieldBody);
+}
+
+// ---------- Markdown formatting helpers ----------
+
+function applyFormat(kind) {
+  const ta = els.fieldBody;
+  ta.focus();
+  const start = ta.selectionStart;
+  const end = ta.selectionEnd;
+  const selected = ta.value.slice(start, end);
+
+  const replace = (text, selStartOffset, selEndOffset) => {
+    // Use setRangeText to preserve native textarea behavior cleanly.
+    ta.setRangeText(text, start, end, 'select');
+    ta.setSelectionRange(start + selStartOffset, start + selEndOffset);
+    ta.dispatchEvent(new Event('input', { bubbles: true }));
+  };
+
+  switch (kind) {
+    case 'bold': {
+      const inner = selected || 'bold text';
+      replace(`**${inner}**`, 2, 2 + inner.length);
+      break;
+    }
+    case 'italic': {
+      const inner = selected || 'italic text';
+      replace(`*${inner}*`, 1, 1 + inner.length);
+      break;
+    }
+    case 'code': {
+      const inner = selected || 'code';
+      replace(`\`${inner}\``, 1, 1 + inner.length);
+      break;
+    }
+    case 'link': {
+      const label = selected || 'link text';
+      const url = 'https://';
+      replace(`[${label}](${url})`, label.length + 3, label.length + 3 + url.length);
+      break;
+    }
+    case 'h2':
+      prefixCurrentLine(ta, '## ');
+      break;
+    case 'h3':
+      prefixCurrentLine(ta, '### ');
+      break;
+    case 'quote':
+      prefixCurrentLine(ta, '> ');
+      break;
+    case 'list':
+      prefixCurrentLine(ta, '- ');
+      break;
+  }
+}
+
+function prefixCurrentLine(ta, prefix) {
+  const start = ta.selectionStart;
+  const lineStart = ta.value.lastIndexOf('\n', start - 1) + 1;
+  const lineRest = ta.value.slice(lineStart);
+  if (lineRest.startsWith(prefix)) {
+    ta.setRangeText('', lineStart, lineStart + prefix.length, 'end');
+    ta.setSelectionRange(Math.max(lineStart, start - prefix.length), Math.max(lineStart, start - prefix.length));
+  } else {
+    ta.setRangeText(prefix, lineStart, lineStart, 'end');
+    ta.setSelectionRange(start + prefix.length, start + prefix.length);
+  }
+  ta.dispatchEvent(new Event('input', { bubbles: true }));
+}
+
+function handleBodyKeydown(e) {
+  const ta = els.fieldBody;
+  const mod = e.metaKey || e.ctrlKey;
+
+  if (mod && !e.shiftKey && !e.altKey) {
+    const key = e.key.toLowerCase();
+    if (key === 'b') { e.preventDefault(); applyFormat('bold'); return; }
+    if (key === 'i') { e.preventDefault(); applyFormat('italic'); return; }
+    if (key === 'k') { e.preventDefault(); applyFormat('link'); return; }
+    if (key === 'e') { e.preventDefault(); applyFormat('code'); return; }
+  }
+
+  // Tab inserts 2 spaces instead of leaving the editor.
+  if (e.key === 'Tab') {
+    e.preventDefault();
+    const start = ta.selectionStart;
+    const end = ta.selectionEnd;
+    if (e.shiftKey) {
+      const lineStart = ta.value.lastIndexOf('\n', start - 1) + 1;
+      if (ta.value.slice(lineStart, lineStart + 2) === '  ') {
+        ta.setRangeText('', lineStart, lineStart + 2, 'end');
+        ta.setSelectionRange(Math.max(lineStart, start - 2), Math.max(lineStart, end - 2));
+        ta.dispatchEvent(new Event('input', { bubbles: true }));
+      }
+    } else {
+      ta.setRangeText('  ', start, end, 'end');
+      ta.dispatchEvent(new Event('input', { bubbles: true }));
+    }
+    return;
+  }
+
+  // Smart Markdown list & blockquote continuation on Enter.
+  if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && ta.selectionStart === ta.selectionEnd) {
+    const pos = ta.selectionStart;
+    const lineStart = ta.value.lastIndexOf('\n', pos - 1) + 1;
+    const line = ta.value.slice(lineStart, pos);
+
+    const match = line.match(/^(\s*)([-*+]\s+|(\d+)\.\s+|>\s+)(.*)$/);
+    if (match) {
+      e.preventDefault();
+      const [, indent, marker, numStr, rest] = match;
+      if (rest.trim() === '') {
+        // Empty list/quote item: exit the list cleanly.
+        ta.setRangeText('', lineStart, pos, 'end');
+      } else {
+        const nextMarker = numStr ? `${Number(numStr) + 1}. ` : marker;
+        ta.setRangeText(`\n${indent}${nextMarker}`, pos, pos, 'end');
+      }
+      ta.dispatchEvent(new Event('input', { bubbles: true }));
+    }
+  }
+}
+
+// ---------- UI toggles & split divider ----------
+
+function toggleDrawer(force) {
+  const open = typeof force === 'boolean' ? force : !els.app.classList.contains('drawer-open');
+  els.app.classList.toggle('drawer-open', open);
+  els.btnDrawer.setAttribute('aria-expanded', String(open));
+}
+
+function toggleFocusMode(force) {
+  const active = typeof force === 'boolean' ? force : !els.app.classList.contains('focus-mode');
+  els.app.classList.toggle('focus-mode', active);
+  els.btnFocus.setAttribute('aria-pressed', String(active));
+  try { localStorage.setItem(STORAGE.focusMode, active ? '1' : '0'); } catch {}
+}
+
+function toggleTypewriterMode(force) {
+  const active = typeof force === 'boolean' ? force : !els.app.classList.contains('typewriter-mode');
+  els.app.classList.toggle('typewriter-mode', active);
+  els.btnTypewriter.setAttribute('aria-pressed', String(active));
+  try { localStorage.setItem(STORAGE.typewriterMode, active ? '1' : '0'); } catch {}
+  if (active) centerActiveLine();
+}
+
+function initSplitResize() {
+  try {
+    const saved = Number(localStorage.getItem(STORAGE.splitRatio));
+    if (saved >= 28 && saved <= 72) {
+      document.documentElement.style.setProperty('--editor-ratio', `${saved}%`);
+    }
+  } catch {}
+
+  let dragging = false;
+  els.splitDivider.addEventListener('pointerdown', (e) => {
+    dragging = true;
+    els.app.classList.add('is-resizing');
+    els.splitDivider.setPointerCapture(e.pointerId);
+  });
+
+  els.splitDivider.addEventListener('pointermove', (e) => {
+    if (!dragging) return;
+    const splitRect = els.splitDivider.parentElement.getBoundingClientRect();
+    const pct = ((e.clientX - splitRect.left) / splitRect.width) * 100;
+    const clamped = Math.min(72, Math.max(28, pct));
+    document.documentElement.style.setProperty('--editor-ratio', `${clamped.toFixed(1)}%`);
+    try { localStorage.setItem(STORAGE.splitRatio, clamped.toFixed(1)); } catch {}
+  });
+
+  const endDrag = () => {
+    if (!dragging) return;
+    dragging = false;
+    els.app.classList.remove('is-resizing');
+  };
+  els.splitDivider.addEventListener('pointerup', endDrag);
+  els.splitDivider.addEventListener('pointercancel', endDrag);
+}
+
+// ---------- Native dialogs: New post & Delete post ----------
+
+function slugifyPreview(title) {
+  const slug = title
+    .toLowerCase()
+    .trim()
+    .replace(/['’]/g, '')
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+  return slug || 'untitled';
+}
+
+function openNewPostDialog() {
+  els.newPostInput.value = '';
+  els.newPostSlugPreview.textContent = 'content/posts/untitled.md';
+  els.newPostDialog.showModal();
+}
+
+function openDeletePostDialog() {
+  if (!state.currentPost) return;
+  const label = state.currentPost.title || state.currentPost.slug;
+  els.deletePostMessage.textContent = `“${label}” will be removed from disk. This cannot be undone.`;
+  els.deletePostDialog.showModal();
+}
+
+// Light-dismiss fallback for browsers without native <dialog closedby="any"> (e.g. Safari).
+if (!('closedBy' in HTMLDialogElement.prototype)) {
+  const outside = (e, dialog) => {
+    const r = dialog.getBoundingClientRect();
+    return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
+  };
+  for (const dialog of document.querySelectorAll('dialog[closedby="any"]')) {
+    let pressedOutside = false;
+    dialog.addEventListener('pointerdown', (e) => { pressedOutside = outside(e, dialog); });
+    dialog.addEventListener('pointerup', (e) => { if (pressedOutside && outside(e, dialog)) dialog.close(); });
+  }
+}
+
+// ---------- Event wiring ----------
+
+els.btnDrawer.addEventListener('click', () => toggleDrawer());
+els.btnFocus.addEventListener('click', () => toggleFocusMode());
+els.btnTypewriter.addEventListener('click', () => toggleTypewriterMode());
+els.btnTheme.addEventListener('click', () => toggleColorScheme());
+els.btnNewPost.addEventListener('click', openNewPostDialog);
+els.btnEmptyNew.addEventListener('click', openNewPostDialog);
+els.btnDeletePost.addEventListener('click', openDeletePostDialog);
+els.btnRawYAML.addEventListener('click', () => toggleRawYAML(true));
+els.btnStructuredYAML.addEventListener('click', () => toggleRawYAML(false));
+
+els.drawerSearch.addEventListener('input', (e) => {
+  state.filterQuery = e.target.value;
+  renderPostList();
+});
+
+els.drawerFilters.forEach((btn) => {
+  btn.addEventListener('click', () => {
+    state.filterStatus = btn.dataset.filter;
+    els.drawerFilters.forEach((b) => b.classList.toggle('is-active', b === btn));
+    renderPostList();
+  });
+});
+
+els.statusDraft.addEventListener('click', () => {
+  if (state.draft) return;
+  state.draft = true;
+  syncStatusToggle();
+  scheduleSave(60);
+});
+
+els.statusPublished.addEventListener('click', () => {
+  if (!state.draft) return;
+  state.draft = false;
+  syncStatusToggle();
+  scheduleSave(60);
+});
+
+els.tagInput.addEventListener('keydown', (e) => {
+  if (e.isComposing) return;
+  if (e.key === 'Enter' || e.key === ',') {
+    e.preventDefault();
+    addTagFromInput();
+  } else if (e.key === 'Backspace' && els.tagInput.value === '' && state.tags.length > 0) {
+    state.tags.pop();
+    renderTagChips();
+    scheduleSave(80);
+  }
+});
+
+els.tagInput.addEventListener('blur', addTagFromInput);
+
+els.fieldTitle.addEventListener('input', () => {
+  autoResizeFallback(els.fieldTitle);
+  scheduleSave(200);
+});
+els.fieldTitle.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter' && !e.isComposing) {
+    e.preventDefault();
+    els.fieldDescription.focus();
+  }
+});
+
+els.fieldDescription.addEventListener('input', () => {
+  autoResizeFallback(els.fieldDescription);
+  scheduleSave(200);
+});
+els.fieldDescription.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter' && !e.isComposing) {
+    e.preventDefault();
+    els.fieldBody.focus();
+  }
+});
+
+els.fieldDate.addEventListener('change', () => scheduleSave(80));
+
+els.fieldRawYAML.addEventListener('input', () => {
+  autoResizeFallback(els.fieldRawYAML);
+  scheduleSave(280);
+});
+
+els.fieldBody.addEventListener('input', () => {
+  autoResizeFallback(els.fieldBody);
+  updateWordStats();
+  markTypingActive();
+  centerActiveLine();
+  scheduleSave(200);
+});
+
+els.fieldBody.addEventListener('keydown', handleBodyKeydown);
+els.fieldBody.addEventListener('keyup', (e) => {
+  if (e.key.startsWith('Arrow')) centerActiveLine();
+});
+
+els.formatButtons.forEach((btn) => {
+  btn.addEventListener('click', () => applyFormat(btn.dataset.fmt));
+});
+
+els.newPostInput.addEventListener('input', () => {
+  els.newPostSlugPreview.textContent = `content/posts/${slugifyPreview(els.newPostInput.value)}.md`;
+});
+
+document.getElementById('btn-cancel-new').addEventListener('click', () => {
+  els.newPostDialog.close('cancel');
+});
+
+els.newPostDialog.addEventListener('close', async () => {
+  const action = els.newPostDialog.returnValue;
+  els.newPostDialog.returnValue = '';
+  if (action !== 'create') return;
+
+  const title = els.newPostInput.value.trim() || 'Untitled';
+  try {
+    const result = await api('/api/posts', {
+      method: 'POST',
+      body: JSON.stringify({ title }),
+    });
+    await loadPosts(result.post.slug);
+    toggleDrawer(false);
+    els.fieldBody.focus();
+  } catch (err) {
+    setSaveStatus(err.message, true);
+  }
+});
+
+els.deletePostDialog.addEventListener('close', async () => {
+  const action = els.deletePostDialog.returnValue;
+  els.deletePostDialog.returnValue = '';
+  if (action !== 'delete' || !state.currentPost) return;
+
+  const slug = state.currentPost.slug;
+  try {
+    await api(`/api/posts/${encodeURIComponent(slug)}`, { method: 'DELETE' });
+    state.dirty = false;
+    await loadPosts();
+  } catch (err) {
+    setSaveStatus(err.message, true);
+  }
+});
+
+// Global shortcuts
+window.addEventListener('keydown', (e) => {
+  const mod = e.metaKey || e.ctrlKey;
+  if (!mod) return;
+
+  if (e.key === '\\' && !e.shiftKey) {
+    e.preventDefault();
+    toggleDrawer();
+  } else if (e.key.toLowerCase() === 'p' && e.shiftKey) {
+    e.preventDefault();
+    toggleFocusMode();
+  } else if (e.key.toLowerCase() === 't' && e.shiftKey) {
+    e.preventDefault();
+    toggleTypewriterMode();
+  } else if (e.key.toLowerCase() === 'm' && e.shiftKey) {
+    e.preventDefault();
+    toggleRawYAML();
+  } else if (e.key.toLowerCase() === 'd' && e.shiftKey) {
+    e.preventDefault();
+    toggleColorScheme();
+  } else if (e.key.toLowerCase() === 's' && !e.shiftKey) {
+    e.preventDefault();
+    flushSave();
+  }
+});
+
+window.addEventListener('beforeunload', (e) => {
+  if (state.dirty || state.saving) {
+    e.preventDefault();
+    e.returnValue = '';
+  }
+});
+
+// ---------- Boot ----------
+
+(async function init() {
+  try {
+    if (localStorage.getItem(STORAGE.focusMode) === '1') toggleFocusMode(true);
+    if (localStorage.getItem(STORAGE.typewriterMode) === '1') toggleTypewriterMode(true);
+  } catch {}
+
+  initSplitResize();
+  applyColorScheme(getStoredScheme());
+
+  await loadMeta();
+  try {
+    await loadPosts();
+  } catch (err) {
+    setSaveStatus(err.message, true);
+  }
+})();
