@@ -28,6 +28,133 @@
       line-height: 1.6;
       font-size: 0.95rem;
     }
+
+    /* Subtle hover affordance on resizable article images */
+    .post-content img {
+      cursor: pointer;
+      transition: outline-color 0.12s ease;
+    }
+    .post-content img:hover {
+      outline: 2px solid rgba(47, 93, 80, 0.45);
+      outline-offset: 2px;
+    }
+    html[data-theme="dark"] .post-content img:hover {
+      outline-color: rgba(127, 184, 168, 0.55);
+    }
+
+    /* Interactive image resize overlay (lives outside #preview-mount) */
+    #img-resizer {
+      --r-accent: #2f5d50;
+      --r-bg: rgba(255, 255, 255, 0.96);
+      --r-ink: #1f1e1c;
+      --r-muted: #6c6862;
+      --r-border: rgba(31, 30, 28, 0.14);
+      --r-hover: rgba(31, 30, 28, 0.07);
+      --r-active-bg: rgba(47, 93, 80, 0.14);
+      position: fixed;
+      z-index: 9999;
+      pointer-events: none;
+      border: 2px solid var(--r-accent);
+      border-radius: 6px;
+      box-sizing: border-box;
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif;
+    }
+    html[data-theme="dark"] #img-resizer {
+      --r-accent: #7fb8a8;
+      --r-bg: rgba(32, 32, 36, 0.96);
+      --r-ink: #e8e6e1;
+      --r-muted: #9a968f;
+      --r-border: rgba(255, 255, 255, 0.14);
+      --r-hover: rgba(255, 255, 255, 0.09);
+      --r-active-bg: rgba(127, 184, 168, 0.2);
+    }
+    #img-resizer[hidden] {
+      display: none;
+    }
+
+    .resizer-toolbar {
+      position: absolute;
+      left: 50%;
+      top: -40px;
+      transform: translateX(-50%);
+      display: flex;
+      align-items: center;
+      gap: 2px;
+      padding: 4px 6px;
+      border-radius: 8px;
+      background: var(--r-bg);
+      border: 1px solid var(--r-border);
+      box-shadow: 0 6px 20px rgba(0, 0, 0, 0.14);
+      pointer-events: auto;
+      white-space: nowrap;
+      user-select: none;
+    }
+    #img-resizer.toolbar-below .resizer-toolbar {
+      top: auto;
+      bottom: -40px;
+    }
+
+    .resizer-btn {
+      appearance: none;
+      border: 0;
+      background: transparent;
+      color: var(--r-ink);
+      font: inherit;
+      font-size: 11.5px;
+      font-weight: 500;
+      padding: 3px 7px;
+      border-radius: 5px;
+      cursor: pointer;
+    }
+    .resizer-btn:hover {
+      background: var(--r-hover);
+    }
+    .resizer-btn.is-active {
+      background: var(--r-active-bg);
+      color: var(--r-accent);
+    }
+    .resizer-sep {
+      width: 1px;
+      height: 14px;
+      background: var(--r-border);
+      margin: 0 3px;
+    }
+    .resizer-readout {
+      font-family: ui-monospace, "SF Mono", Menlo, monospace;
+      font-size: 11px;
+      color: var(--r-muted);
+      padding: 0 5px;
+    }
+
+    .resizer-handle-right {
+      position: absolute;
+      right: -7px;
+      top: 50%;
+      transform: translateY(-50%);
+      width: 12px;
+      height: 40px;
+      border-radius: 999px;
+      background: var(--r-bg);
+      border: 2px solid var(--r-accent);
+      box-shadow: 0 2px 8px rgba(0, 0, 0, 0.16);
+      cursor: ew-resize;
+      pointer-events: auto;
+      touch-action: none;
+    }
+    .resizer-handle-corner {
+      position: absolute;
+      right: -7px;
+      bottom: -7px;
+      width: 14px;
+      height: 14px;
+      border-radius: 999px;
+      background: var(--r-accent);
+      border: 2px solid var(--r-bg);
+      box-shadow: 0 2px 6px rgba(0, 0, 0, 0.2);
+      cursor: nwse-resize;
+      pointer-events: auto;
+      touch-action: none;
+    }
   </style>
 </head>
 <body class="single">
@@ -37,12 +164,34 @@
     </div>
   </main>
 
+  <div id="img-resizer" hidden>
+    <div class="resizer-toolbar" role="toolbar" aria-label="Image size and alignment">
+      <button type="button" class="resizer-btn" data-width="280" title="Small (280px)">S</button>
+      <button type="button" class="resizer-btn" data-width="440" title="Medium (440px)">M</button>
+      <button type="button" class="resizer-btn" data-width="620" title="Large (620px)">L</button>
+      <button type="button" class="resizer-btn" data-width="full" title="Full width">Full</button>
+      <span class="resizer-sep" aria-hidden="true"></span>
+      <button type="button" class="resizer-btn" data-align="left" title="Align left">Left</button>
+      <button type="button" class="resizer-btn" data-align="center" title="Centre image">Centre</button>
+      <span class="resizer-sep" aria-hidden="true"></span>
+      <span id="resizer-readout" class="resizer-readout"></span>
+    </div>
+    <div class="resizer-handle-right" data-handle="right" title="Drag to resize"></div>
+    <div class="resizer-handle-corner" data-handle="corner" title="Drag to resize"></div>
+  </div>
+
   <script type="module">
     import { morphChildren } from '/morph.js';
 
     const mount = document.getElementById('preview-mount');
+    const resizer = document.getElementById('img-resizer');
+    const readout = document.getElementById('resizer-readout');
+
     let currentStylesheets = [];
     let currentInlineCSS = [];
+    let selectedIndex = -1;
+    let selectedImg = null;
+    let dragging = false;
 
     function syncStylesheets(hrefs) {
       const next = Array.isArray(hrefs) ? hrefs : [];
@@ -101,9 +250,183 @@
       document.body.classList.toggle('dark', resolved === 'dark');
     }
 
-    // Open external links in a new tab instead of replacing the preview frame;
-    // keep in-page #heading anchors scrolling smoothly inside the preview.
+    // ---------- Interactive image selection & resizing ----------
+
+    function getContentImages() {
+      return Array.from(mount.querySelectorAll('.post-content img'));
+    }
+
+    function getImageAlign(img) {
+      if (!img) return 'left';
+      const fig = img.closest('figure');
+      if (fig && fig.classList.contains('align-center')) return 'center';
+      const src = img.getAttribute('src') || '';
+      if (src.endsWith('#center')) return 'center';
+      return 'left';
+    }
+
+    function getImageExplicitWidth(img) {
+      if (!img) return null;
+      const attr = img.getAttribute('width');
+      if (attr && /^\d+$/.test(attr)) return Number(attr);
+      return null;
+    }
+
+    function positionResizer() {
+      if (!selectedImg || !selectedImg.isConnected) {
+        clearSelection();
+        return;
+      }
+      const rect = selectedImg.getBoundingClientRect();
+      if (rect.width === 0 || rect.height === 0) {
+        resizer.hidden = true;
+        return;
+      }
+
+      resizer.hidden = false;
+      resizer.style.left = `${rect.left}px`;
+      resizer.style.top = `${rect.top}px`;
+      resizer.style.width = `${rect.width}px`;
+      resizer.style.height = `${rect.height}px`;
+      resizer.classList.toggle('toolbar-below', rect.top < 48);
+
+      const roundedW = Math.round(rect.width);
+      readout.textContent = `${roundedW}px`;
+
+      const explicitW = getImageExplicitWidth(selectedImg);
+      const align = getImageAlign(selectedImg);
+      for (const btn of resizer.querySelectorAll('.resizer-btn[data-width]')) {
+        const val = btn.dataset.width;
+        const active = val === 'full' ? explicitW === null : explicitW === Number(val);
+        btn.classList.toggle('is-active', active);
+      }
+      for (const btn of resizer.querySelectorAll('.resizer-btn[data-align]')) {
+        btn.classList.toggle('is-active', btn.dataset.align === align);
+      }
+    }
+
+    function selectImage(img) {
+      const imgs = getContentImages();
+      const idx = imgs.indexOf(img);
+      if (idx < 0) {
+        clearSelection();
+        return;
+      }
+      selectedIndex = idx;
+      selectedImg = img;
+      positionResizer();
+    }
+
+    function clearSelection() {
+      selectedIndex = -1;
+      selectedImg = null;
+      resizer.hidden = true;
+    }
+
+    function resyncSelectionAfterMorph() {
+      if (dragging || selectedIndex < 0) return;
+      const imgs = getContentImages();
+      if (selectedIndex < imgs.length) {
+        selectedImg = imgs[selectedIndex];
+        positionResizer();
+      } else {
+        clearSelection();
+      }
+    }
+
+    function emitResize(width, align) {
+      if (!selectedImg || selectedIndex < 0) return;
+      window.parent?.postMessage({
+        type: 'typewriter-image-resize',
+        imageIndex: selectedIndex,
+        src: selectedImg.getAttribute('src') || '',
+        width, // integer px or null for full width
+        align, // 'center' or 'left'
+      }, window.location.origin);
+    }
+
+    // Toolbar buttons (S / M / L / Full / Left / Centre)
+    resizer.addEventListener('click', (e) => {
+      const btn = e.target.closest('.resizer-btn');
+      if (!btn || !selectedImg) return;
+      e.stopPropagation();
+
+      const currentAlign = getImageAlign(selectedImg);
+      const currentWidth = getImageExplicitWidth(selectedImg);
+
+      if (btn.dataset.width) {
+        const nextWidth = btn.dataset.width === 'full' ? null : Number(btn.dataset.width);
+        emitResize(nextWidth, currentAlign);
+      } else if (btn.dataset.align) {
+        emitResize(currentWidth, btn.dataset.align);
+      }
+    });
+
+    // Smooth 60fps drag-to-resize on right edge and bottom-right corner
+    for (const handle of resizer.querySelectorAll('[data-handle]')) {
+      handle.addEventListener('pointerdown', (e) => {
+        if (!selectedImg) return;
+        e.preventDefault();
+        e.stopPropagation();
+
+        dragging = true;
+        handle.setPointerCapture(e.pointerId);
+
+        const contentEl = mount.querySelector('.post-content');
+        const maxWidth = Math.max(160, Math.round(contentEl ? contentEl.clientWidth : 720));
+        const minWidth = 80;
+        const startX = e.clientX;
+        const startWidth = selectedImg.getBoundingClientRect().width;
+        const align = getImageAlign(selectedImg);
+        const multiplier = align === 'center' ? 2 : 1;
+        let currentW = startWidth;
+
+        const onMove = (ev) => {
+          const delta = (ev.clientX - startX) * multiplier;
+          currentW = Math.min(maxWidth, Math.max(minWidth, Math.round(startWidth + delta)));
+          selectedImg.style.width = `${currentW}px`;
+          selectedImg.style.height = 'auto';
+          positionResizer();
+        };
+
+        const onEnd = () => {
+          handle.removeEventListener('pointermove', onMove);
+          handle.removeEventListener('pointerup', onEnd);
+          handle.removeEventListener('pointercancel', onEnd);
+          dragging = false;
+
+          const finalWidth = Math.round(currentW);
+          const nextWidth = finalWidth >= maxWidth - 6 ? null : finalWidth;
+          if (nextWidth === null) {
+            selectedImg.style.width = '';
+            selectedImg.style.height = '';
+          }
+          // For explicit widths, keep inline style until morphChildren swaps in
+          // the persisted width="..." attribute on the next frame (zero snap-back).
+          emitResize(nextWidth, align);
+        };
+
+        handle.addEventListener('pointermove', onMove);
+        handle.addEventListener('pointerup', onEnd);
+        handle.addEventListener('pointercancel', onEnd);
+      });
+    }
+
+    // Click image to select; click outside to dismiss; open external links safely.
     document.addEventListener('click', (event) => {
+      if (event.target.closest('#img-resizer')) return;
+
+      const clickedImg = event.target.closest('.post-content img');
+      if (clickedImg) {
+        event.preventDefault();
+        selectImage(clickedImg);
+        return;
+      }
+
+      if (selectedImg) {
+        clearSelection();
+      }
+
       const link = event.target.closest('a[href]');
       if (!link) return;
       const href = link.getAttribute('href') || '';
@@ -113,6 +436,22 @@
       event.preventDefault();
       window.open(link.href, '_blank', 'noopener,noreferrer');
     });
+
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && selectedImg) {
+        clearSelection();
+      }
+    });
+
+    window.addEventListener('scroll', () => {
+      if (selectedImg) positionResizer();
+    }, { passive: true });
+
+    window.addEventListener('resize', () => {
+      if (selectedImg) positionResizer();
+    }, { passive: true });
+
+    // ---------- Frame-coalesced preview patching ----------
 
     let pendingFrame = null;
     let queuedWork = null;
@@ -166,6 +505,7 @@
           syncInlineCSS(inlineCss);
           morphChildren(mount, articleHtml || '<div class="typewriter-preview-empty">No content yet.</div>');
           retryBrokenImages();
+          resyncSelectionAfterMorph();
         });
       },
       patchLive({ title, description, contentHtml }) {
@@ -202,11 +542,13 @@
               descEl.textContent = '';
             }
           }
+          resyncSelectionAfterMorph();
         });
         return true;
       },
       showMessage(message, theme) {
         scheduleFrame(() => {
+          clearSelection();
           if (theme) setTheme(theme);
           const p = document.createElement('div');
           p.className = 'typewriter-preview-empty';

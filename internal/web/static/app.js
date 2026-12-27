@@ -622,8 +622,155 @@ window.addEventListener('message', (event) => {
       els.previewFrame.contentWindow.typewriterPreview.apply(state.pendingPreview);
       state.pendingPreview = null;
     }
+  } else if (event.data?.type === 'typewriter-image-resize') {
+    applyPreviewImageResize(event.data);
   }
 });
+
+// ---------- Sync interactive preview image resize back into Markdown ----------
+
+function parseTagAttrs(attrStr) {
+  const attrs = {};
+  const re = /([a-zA-Z0-9_-]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"']+))/g;
+  let m;
+  while ((m = re.exec(attrStr)) !== null) {
+    attrs[m[1].toLowerCase()] = m[2] ?? m[3] ?? m[4] ?? '';
+  }
+  return attrs;
+}
+
+function findImageTokens(body) {
+  const tokens = [];
+  const lines = body.split('\n');
+  let offset = 0;
+  let inFence = false;
+  let fenceChar = '';
+
+  const tokenRE = /(\{\{<\s*figure\s+([^>]+?)\s*>\}\})|(<figure\b([^>]*)>\s*<img\b([^>]*?)\/?\s*>\s*<\/figure>)|(<img\b([^>]*?)\/?\s*>)|(!\[([^\]]*)\]\(([^)\s]+)(?:\s+"([^"]*)")?\))/gi;
+
+  for (const line of lines) {
+    const trimmed = line.trim();
+    if (trimmed.startsWith('```') || trimmed.startsWith('~~~')) {
+      const ch = trimmed[0];
+      if (!inFence) {
+        inFence = true;
+        fenceChar = ch;
+      } else if (ch === fenceChar) {
+        inFence = false;
+      }
+      offset += line.length + 1;
+      continue;
+    }
+
+    if (!inFence) {
+      tokenRE.lastIndex = 0;
+      let m;
+      while ((m = tokenRE.exec(line)) !== null) {
+        const start = offset + m.index;
+        const end = start + m[0].length;
+        if (m[1]) {
+          const attrs = parseTagAttrs(m[2]);
+          if (attrs.src) {
+            tokens.push({ kind: 'figure', start, end, src: attrs.src, alt: attrs.alt || '', attrs });
+          }
+        } else if (m[3]) {
+          const attrs = parseTagAttrs(m[5]);
+          if (attrs.src) {
+            tokens.push({ kind: 'html-figure', start, end, src: attrs.src, alt: attrs.alt || '', attrs });
+          }
+        } else if (m[6]) {
+          const attrs = parseTagAttrs(m[7]);
+          if (attrs.src) {
+            tokens.push({ kind: 'html-img', start, end, src: attrs.src, alt: attrs.alt || '', attrs });
+          }
+        } else if (m[8]) {
+          const attrs = {};
+          if (m[11]) attrs.title = m[11];
+          tokens.push({ kind: 'markdown', start, end, src: m[10], alt: m[9] || '', attrs });
+        }
+      }
+    }
+
+    offset += line.length + 1;
+  }
+
+  return tokens;
+}
+
+function normaliseCompareSrc(raw) {
+  let s = (raw || '').trim();
+  s = s.split('#')[0].split('?')[0];
+  if (s.startsWith('/site/')) s = s.slice('/site'.length);
+  return s.replace(/^\.\//, '');
+}
+
+function escapeAttr(val) {
+  return String(val).replace(/&/g, '&amp;').replace(/"/g, '&quot;');
+}
+
+function formatResizedImageToken(token, width, align) {
+  const src = token.src;
+  const alt = token.alt || '';
+  const extraAttrs = { ...token.attrs };
+  delete extraAttrs.src;
+  delete extraAttrs.alt;
+  delete extraAttrs.width;
+  delete extraAttrs.height;
+  delete extraAttrs.align;
+  delete extraAttrs.loading;
+
+  const hasExtras = Object.keys(extraAttrs).length > 0;
+  const isCentered = align === 'center';
+
+  // Restore plain Markdown syntax when reset to Full width + Left align with no extras.
+  if (!width && !isCentered && !hasExtras) {
+    return `![${alt}](${src})`;
+  }
+
+  if (state.workspaceMode === 'hugo') {
+    const parts = [`src="${escapeAttr(src)}"`];
+    if (alt) parts.push(`alt="${escapeAttr(alt)}"`);
+    if (width) parts.push(`width="${width}"`);
+    if (isCentered) parts.push('align="center"');
+    for (const [k, v] of Object.entries(extraAttrs)) {
+      if (v !== '') parts.push(`${k}="${escapeAttr(v)}"`);
+    }
+    return `{{< figure ${parts.join(' ')} >}}`;
+  }
+
+  // Markdown journal mode uses standard HTML <img> (wrapped in <figure> when centred).
+  const imgParts = [`src="${escapeAttr(src)}"`];
+  if (alt) imgParts.push(`alt="${escapeAttr(alt)}"`);
+  if (width) imgParts.push(`width="${width}"`);
+  for (const [k, v] of Object.entries(extraAttrs)) {
+    if (v !== '') imgParts.push(`${k}="${escapeAttr(v)}"`);
+  }
+  const imgTag = `<img ${imgParts.join(' ')}>`;
+  if (isCentered) {
+    return `<figure class="align-center">${imgTag}</figure>`;
+  }
+  return imgTag;
+}
+
+function applyPreviewImageResize({ imageIndex, src, width, align }) {
+  if (!state.currentPost) return;
+  const ta = els.fieldBody;
+  const tokens = findImageTokens(ta.value);
+  if (tokens.length === 0) return;
+
+  const targetSrc = normaliseCompareSrc(src);
+  let target = tokens[imageIndex];
+  if (!target || !targetSrc.endsWith(normaliseCompareSrc(target.src))) {
+    target = tokens.find((t) => targetSrc.endsWith(normaliseCompareSrc(t.src))) || tokens[imageIndex];
+  }
+  if (!target) return;
+
+  const replacement = formatResizedImageToken(target, width, align);
+  if (ta.value.slice(target.start, target.end) === replacement) return;
+
+  ta.setRangeText(replacement, target.start, target.end, 'preserve');
+  ta.dispatchEvent(new Event('input', { bubbles: true }));
+}
 
 function setSaveStatus(text, isError = false) {
   els.saveStatus.textContent = text;
