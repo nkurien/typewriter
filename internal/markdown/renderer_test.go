@@ -91,3 +91,38 @@ func TestMarkdownRendererGFMAndAssetProxy(t *testing.T) {
 		t.Errorf("dotfile proxy status=%d, want 404", dotRec.Code)
 	}
 }
+
+func TestRenderBodyHTMLFigureShortcodeAndInlineImg(t *testing.T) {
+	body := `{{< figure src="/images/posts/demo/shot.png" alt="Demo" width="420" align="center" >}}
+
+<img src="assets/note/pic.png" alt="Local" width="320" onclick="alert(1)">
+
+<script>evil()</script>
+
+` + "```\n{{< figure src=\"/literal.png\" width=\"100\" >}}\n```\n"
+
+	got, err := RenderBodyHTML(body, "/posts/demo/", "/site")
+	if err != nil {
+		t.Fatalf("RenderBodyHTML() error: %v", err)
+	}
+
+	for _, want := range []string{
+		`<figure class="align-center">`,
+		`src="/site/images/posts/demo/shot.png#center"`,
+		`width="420"`,
+		`alt="Demo"`,
+		`src="/site/posts/demo/assets/note/pic.png"`,
+		`width="320"`,
+		`{{&lt; figure src=&#34;/literal.png&#34; width=&#34;100&#34; &gt;}}`,
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("RenderBodyHTML missing %q:\n%s", want, got)
+		}
+	}
+
+	for _, unwanted := range []string{"<script>", "evil()", "onclick="} {
+		if strings.Contains(got, unwanted) {
+			t.Errorf("RenderBodyHTML unexpectedly contained %q:\n%s", unwanted, got)
+		}
+	}
+}

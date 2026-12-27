@@ -7,10 +7,12 @@ import (
 	stdhtml "html"
 	"net/http"
 	"path"
+	"regexp"
 	"strings"
 
 	"github.com/yuin/goldmark"
 	"github.com/yuin/goldmark/extension"
+	gmhtml "github.com/yuin/goldmark/renderer/html"
 	"golang.org/x/net/html"
 	"golang.org/x/net/html/atom"
 
@@ -26,14 +28,18 @@ var sharedGoldmark = goldmark.New(
 		extension.GFM,
 		extension.Typographer,
 	),
+	goldmark.WithRendererOptions(
+		gmhtml.WithUnsafe(),
+	),
 )
 
 // RenderBodyHTML renders raw Markdown prose to HTML using goldmark (GFM + smart
-// typography) and rewrites relative asset URLs under assetPrefix relative to
-// pagePath (e.g. "/posts/my-bundle/" for a Hugo page bundle or "/" otherwise).
+// typography), expands PaperMod {{< figure ... >}} shortcodes, strips <script>
+// tags, and rewrites relative asset URLs under assetPrefix relative to pagePath.
 func RenderBodyHTML(body, pagePath, assetPrefix string) (string, error) {
+	expanded := expandFigureShortcodes(body)
 	var bodyBuf bytes.Buffer
-	if err := sharedGoldmark.Convert([]byte(body), &bodyBuf); err != nil {
+	if err := sharedGoldmark.Convert([]byte(expanded), &bodyBuf); err != nil {
 		return "", fmt.Errorf("render markdown body: %w", err)
 	}
 	return rewriteLocalAssets(bodyBuf.String(), pagePath, assetPrefix), nil
@@ -162,20 +168,49 @@ func rewriteLocalAssets(bodyHTML, pagePath, prefix string) string {
 
 	var rewrite func(*html.Node)
 	rewrite = func(n *html.Node) {
-		if n.Type == html.ElementNode {
-			for i := range n.Attr {
-				if n.Attr[i].Key == "src" || n.Attr[i].Key == "poster" {
-					n.Attr[i].Val = rewriteLocalURL(n.Attr[i].Val, pagePath, prefix)
-				}
+		var next *html.Node
+		for c := n.FirstChild; c != nil; c = next {
+			next = c.NextSibling
+			if c.Type == html.ElementNode && c.Data == "script" {
+				n.RemoveChild(c)
+				continue
 			}
-		}
-		for c := n.FirstChild; c != nil; c = c.NextSibling {
+			if c.Type == html.ElementNode {
+				cleanAttrs := c.Attr[:0]
+				for _, attr := range c.Attr {
+					// Strip inline event handlers for local preview safety.
+					if strings.HasPrefix(strings.ToLower(attr.Key), "on") {
+						continue
+					}
+					if attr.Key == "src" || attr.Key == "poster" {
+						attr.Val = rewriteLocalURL(attr.Val, pagePath, prefix)
+					}
+					cleanAttrs = append(cleanAttrs, attr)
+				}
+				c.Attr = cleanAttrs
+			}
 			rewrite(c)
 		}
 	}
 
 	var out bytes.Buffer
 	for _, n := range nodes {
+		if n.Type == html.ElementNode && n.Data == "script" {
+			continue
+		}
+		if n.Type == html.ElementNode {
+			cleanAttrs := n.Attr[:0]
+			for _, attr := range n.Attr {
+				if strings.HasPrefix(strings.ToLower(attr.Key), "on") {
+					continue
+				}
+				if attr.Key == "src" || attr.Key == "poster" {
+					attr.Val = rewriteLocalURL(attr.Val, pagePath, prefix)
+				}
+				cleanAttrs = append(cleanAttrs, attr)
+			}
+			n.Attr = cleanAttrs
+		}
 		rewrite(n)
 		_ = html.Render(&out, n)
 	}
@@ -192,8 +227,16 @@ func rewriteLocalURL(raw, pagePath, prefix string) string {
 		strings.HasPrefix(trimmed, prefix+"/") {
 		return trimmed
 	}
+
+	// Preserve URL fragment (e.g. PaperMod's #center suffix) while cleaning path.
+	frag := ""
+	if idx := strings.IndexByte(trimmed, '#'); idx >= 0 {
+		frag = trimmed[idx:]
+		trimmed = trimmed[:idx]
+	}
+
 	if strings.HasPrefix(trimmed, "/") {
-		return prefix + path.Clean(trimmed)
+		return prefix + path.Clean(trimmed) + frag
 	}
 	base := pagePath
 	if base == "" {
@@ -206,5 +249,128 @@ func rewriteLocalURL(raw, pagePath, prefix string) string {
 	if !strings.HasPrefix(clean, "/") {
 		clean = "/" + clean
 	}
-	return prefix + clean
+	return prefix + clean + frag
+}
+
+var (
+	figureShortcodeRE = regexp.MustCompile(`\{\{<\s*figure\s+([^>]+?)\s*>\}\}`)
+	shortcodeAttrRE   = regexp.MustCompile(`([a-zA-Z0-9_-]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"']+))`)
+)
+
+// expandFigureShortcodes converts PaperMod {{< figure ... >}} shortcodes outside
+// fenced code blocks into matching <figure><img></figure> HTML so live in-memory
+// previews match Hugo's rendered output without flicker.
+func expandFigureShortcodes(body string) string {
+	if !strings.Contains(body, "{{<") {
+		return body
+	}
+
+	lines := strings.Split(body, "\n")
+	inFence := false
+	fenceChar := byte(0)
+
+	for i, line := range lines {
+		trimmed := strings.TrimSpace(line)
+		if strings.HasPrefix(trimmed, "```") || strings.HasPrefix(trimmed, "~~~") {
+			ch := trimmed[0]
+			if !inFence {
+				inFence = true
+				fenceChar = ch
+			} else if ch == fenceChar {
+				inFence = false
+			}
+			continue
+		}
+		if inFence || !strings.Contains(line, "{{<") {
+			continue
+		}
+
+		lines[i] = figureShortcodeRE.ReplaceAllStringFunc(line, renderFigureShortcodeHTML)
+	}
+
+	return strings.Join(lines, "\n")
+}
+
+func renderFigureShortcodeHTML(match string) string {
+	sub := figureShortcodeRE.FindStringSubmatch(match)
+	if len(sub) < 2 {
+		return match
+	}
+
+	attrs := make(map[string]string)
+	for _, m := range shortcodeAttrRE.FindAllStringSubmatch(sub[1], -1) {
+		key := strings.ToLower(m[1])
+		val := m[2]
+		if val == "" {
+			val = m[3]
+		}
+		if val == "" {
+			val = m[4]
+		}
+		attrs[key] = val
+	}
+
+	src := attrs["src"]
+	if src == "" {
+		return match
+	}
+
+	var b strings.Builder
+	b.WriteString("<figure")
+	var classes []string
+	if attrs["align"] == "center" {
+		classes = append(classes, "align-center")
+	}
+	if attrs["class"] != "" {
+		classes = append(classes, attrs["class"])
+	}
+	if len(classes) > 0 {
+		b.WriteString(` class="`)
+		b.WriteString(stdhtml.EscapeString(strings.Join(classes, " ")))
+		b.WriteByte('"')
+	}
+	b.WriteString("><img loading=\"lazy\" src=\"")
+	imgSrc := src
+	if attrs["align"] == "center" && !strings.Contains(imgSrc, "#") {
+		imgSrc += "#center"
+	}
+	b.WriteString(stdhtml.EscapeString(imgSrc))
+	b.WriteByte('"')
+
+	alt := attrs["alt"]
+	if alt == "" {
+		alt = attrs["caption"]
+	}
+	if alt != "" {
+		b.WriteString(` alt="`)
+		b.WriteString(stdhtml.EscapeString(alt))
+		b.WriteByte('"')
+	}
+	if w := attrs["width"]; w != "" {
+		b.WriteString(` width="`)
+		b.WriteString(stdhtml.EscapeString(w))
+		b.WriteByte('"')
+	}
+	if h := attrs["height"]; h != "" {
+		b.WriteString(` height="`)
+		b.WriteString(stdhtml.EscapeString(h))
+		b.WriteByte('"')
+	}
+	b.WriteString(" />")
+
+	if attrs["title"] != "" || attrs["caption"] != "" {
+		b.WriteString("<figcaption>")
+		if attrs["title"] != "" {
+			b.WriteString(stdhtml.EscapeString(attrs["title"]))
+		}
+		if attrs["caption"] != "" {
+			b.WriteString("<p>")
+			b.WriteString(stdhtml.EscapeString(attrs["caption"]))
+			b.WriteString("</p>")
+		}
+		b.WriteString("</figcaption>")
+	}
+
+	b.WriteString("</figure>")
+	return b.String()
 }
