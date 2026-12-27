@@ -189,7 +189,37 @@ Read `cmd/typewriter/main.go`.
 
 ---
 
-## 8. Daily Go commands
+## 8. Cross-platform builds, shared renderers, and two-speed rendering
+
+A few additional patterns from the v3 and live-preview work are worth knowing:
+
+### Conditional compilation with build tags (`internal/hugo/proc_*.go`)
+Go does not have `#ifdef` preprocessor macros. Instead, OS-specific code lives in separate files with a build tag on line 1:
+- `internal/hugo/proc_unix.go` starts with `//go:build unix` and uses `syscall.SysProcAttr{Setpgid: true}` plus `syscall.Kill(-pid, ...)`.
+- `internal/hugo/proc_windows.go` starts with `//go:build windows` and defines the exact same two functions (`configureProcessGroup`, `terminateProcessGroup`) using `cmd.Process.Kill()`.
+
+The Go compiler picks the right file for the target OS automatically, which also lets you verify Windows builds from macOS in one command:
+
+```sh
+GOOS=windows GOARCH=amd64 go build ./cmd/typewriter
+```
+
+### Safe concurrent reuse across HTTP goroutines (`internal/markdown/renderer.go`)
+Go's `net/http` server runs every incoming HTTP request in its own goroutine. Immutable or stateless objects like `sharedGoldmark` can be initialised once at package level and safely called from many concurrent requests, avoiding repeated parser setup on every keystroke.
+
+### Testing concurrent races (`internal/server/manager_test.go`)
+In `TestManagerConcurrentActivateCleansUpDuplicateRuntimes`, 8 goroutines call `mgr.Activate(ctx, "lazy")` at the same time using `sync.WaitGroup`, while `atomic.Int32` counters track how many runtimes were started and closed. Running that test under `go test -race` verifies both memory safety and that any losing racer cleans up its duplicate runtime with no leaked processes.
+
+### Two-speed preview and version guards (`POST /api/preview/live`)
+Writing to disk on every keystroke makes Hugo's filesystem watcher (`fsnotify`) rebuild repeatedly and introduces 200 to 400 ms of lag. Splitting previewing into two paths fixes this:
+1. **Fast path (~35 ms throttle, zero disk I/O):** `POST /api/preview/live` renders the in-memory Markdown body with `goldmark` (the same Markdown engine Hugo uses internally) and patches `.post-content` inside the already-loaded PaperMod frame.
+2. **Authoritative path (~550 ms pause):** `PUT /api/posts/{slug}` writes atomically to disk once you pause, then Hugo rebuilds and reconciles shortcodes, syntax highlighting, and metadata.
+
+Whenever a fast path and a slow async path update the same UI, an older slow response can arrive after newer keystrokes. Tracking a monotonic `editVersion` counter on the client and discarding any Hugo response whose `savedVersion !== editVersion` prevents the preview from ever jumping backwards.
+
+---
+
+## 9. Daily Go commands
 
 ```sh
 make check          # gofmt check, go vet, golangci-lint, and tests with -race
