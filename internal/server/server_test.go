@@ -6,13 +6,15 @@ import (
 	"encoding/json"
 	"io"
 	"log/slog"
+	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 	"testing/fstest"
 
-	"github.com/nkurien/typewriter/internal/hugo"
+	"github.com/nkurien/typewriter/internal/markdown"
+	"github.com/nkurien/typewriter/internal/preview"
 	"github.com/nkurien/typewriter/internal/workspace"
 )
 
@@ -20,18 +22,18 @@ type fakeRenderer struct {
 	gen         uint64
 	lastSlug    string
 	lastAfter   uint64
-	preview     hugo.Preview
+	preview     preview.Preview
 	renderErr   error
 	proxyResult string
 }
 
 func (f *fakeRenderer) BuildGeneration() uint64 { return f.gen }
 
-func (f *fakeRenderer) Render(_ context.Context, urlSlug string, waitAfterGen uint64) (hugo.Preview, error) {
+func (f *fakeRenderer) Render(_ context.Context, urlSlug string, waitAfterGen uint64) (preview.Preview, error) {
 	f.lastSlug = urlSlug
 	f.lastAfter = waitAfterGen
 	if f.renderErr != nil {
-		return hugo.Preview{}, f.renderErr
+		return preview.Preview{}, f.renderErr
 	}
 	return f.preview, nil
 }
@@ -46,9 +48,9 @@ func TestServerAPILifecycle(t *testing.T) {
 	ws := workspace.NewHugoWorkspace(t.TempDir())
 	renderer := &fakeRenderer{
 		gen: 7,
-		preview: hugo.Preview{
+		preview: preview.Preview{
 			ArticleHTML: `<article class="post-single"><h1>Hello</h1></article>`,
-			Stylesheets: []string{"/hugo/assets/css/papermod.css"},
+			Stylesheets: []string{"/site/assets/css/papermod.css"},
 		},
 		proxyResult: "body { color: #222; }",
 	}
@@ -99,7 +101,22 @@ func TestServerAPILifecycle(t *testing.T) {
 		t.Fatalf("PUT /api/posts/morning-notes status = %d, body = %s", saveRec.Code, saveRec.Body.String())
 	}
 
-	// 3. Preview endpoint passes through afterGen and returns extracted HTML.
+	// 3. Upload an image asset.
+	uploadRec := uploadMultipart(t, srv, "/api/posts/morning-notes/assets", "sketch.png", []byte("fake-png"))
+	if uploadRec.Code != http.StatusCreated {
+		t.Fatalf("POST asset status = %d, body = %s", uploadRec.Code, uploadRec.Body.String())
+	}
+	if !strings.Contains(uploadRec.Body.String(), `"/images/posts/morning-notes/sketch.png"`) {
+		t.Errorf("unexpected upload response: %s", uploadRec.Body.String())
+	}
+
+	// Reject unsupported file extension.
+	badUploadRec := uploadMultipart(t, srv, "/api/posts/morning-notes/assets", "malware.sh", []byte("#!/bin/sh"))
+	if badUploadRec.Code != http.StatusBadRequest {
+		t.Errorf("POST unsupported asset status = %d, want 400", badUploadRec.Code)
+	}
+
+	// 4. Preview endpoint passes through afterGen and returns extracted HTML.
 	prevReq := httptest.NewRequest(http.MethodGet, "/api/preview/morning-notes?after=7", nil)
 	prevRec := httptest.NewRecorder()
 	srv.ServeHTTP(prevRec, prevReq)
@@ -110,15 +127,15 @@ func TestServerAPILifecycle(t *testing.T) {
 		t.Errorf("renderer called with slug=%q after=%d", renderer.lastSlug, renderer.lastAfter)
 	}
 
-	// 4. Proxied Hugo assets work.
-	assetReq := httptest.NewRequest(http.MethodGet, "/hugo/assets/css/papermod.css", nil)
+	// 5. Proxied site assets work.
+	assetReq := httptest.NewRequest(http.MethodGet, "/site/assets/css/papermod.css", nil)
 	assetRec := httptest.NewRecorder()
 	srv.ServeHTTP(assetRec, assetReq)
 	if assetRec.Code != http.StatusOK || !strings.Contains(assetRec.Body.String(), "color: #222") {
-		t.Errorf("GET /hugo asset status=%d body=%q", assetRec.Code, assetRec.Body.String())
+		t.Errorf("GET /site asset status=%d body=%q", assetRec.Code, assetRec.Body.String())
 	}
 
-	// 5. Embedded UI index serves cleanly.
+	// 6. Embedded UI index serves cleanly.
 	uiReq := httptest.NewRequest(http.MethodGet, "/", nil)
 	uiRec := httptest.NewRecorder()
 	srv.ServeHTTP(uiRec, uiReq)
@@ -126,7 +143,7 @@ func TestServerAPILifecycle(t *testing.T) {
 		t.Errorf("GET / status=%d body=%q", uiRec.Code, uiRec.Body.String())
 	}
 
-	// 6. Missing post returns 404.
+	// 7. Missing post returns 404.
 	missingReq := httptest.NewRequest(http.MethodGet, "/api/posts/does-not-exist", nil)
 	missingRec := httptest.NewRecorder()
 	srv.ServeHTTP(missingRec, missingReq)
@@ -134,7 +151,7 @@ func TestServerAPILifecycle(t *testing.T) {
 		t.Errorf("GET missing status = %d, want 404", missingRec.Code)
 	}
 
-	// 7. Meta and list endpoints return expected structures.
+	// 8. Meta and list endpoints return expected structures.
 	metaReq := httptest.NewRequest(http.MethodGet, "/api/meta", nil)
 	metaRec := httptest.NewRecorder()
 	srv.ServeHTTP(metaRec, metaReq)
@@ -149,7 +166,7 @@ func TestServerAPILifecycle(t *testing.T) {
 		t.Errorf("GET /api/posts status=%d body=%q", listRec.Code, listRec.Body.String())
 	}
 
-	// 8. Invalid JSON and invalid raw YAML return 400 Bad Request.
+	// 9. Invalid JSON and invalid raw YAML return 400 Bad Request.
 	badJSONReq := httptest.NewRequest(http.MethodPost, "/api/posts", strings.NewReader(`{not json`))
 	badJSONRec := httptest.NewRecorder()
 	srv.ServeHTTP(badJSONRec, badJSONReq)
@@ -169,11 +186,108 @@ func TestServerAPILifecycle(t *testing.T) {
 		t.Errorf("PUT invalid raw YAML status = %d, want 400", badYAMLRec.Code)
 	}
 
-	// 9. Delete post returns 204.
+	// 10. Delete post returns 204.
 	delReq := httptest.NewRequest(http.MethodDelete, "/api/posts/morning-notes", nil)
 	delRec := httptest.NewRecorder()
 	srv.ServeHTTP(delRec, delReq)
 	if delRec.Code != http.StatusNoContent {
 		t.Errorf("DELETE status = %d, want 204", delRec.Code)
 	}
+}
+
+func TestMultiWorkspaceSwitchingBetweenHugoAndMarkdown(t *testing.T) {
+	ctx := context.Background()
+	blogDir := t.TempDir()
+	journalDir := t.TempDir()
+
+	mgr, err := NewManager(ctx, []WorkspaceSpec{
+		{
+			Name: "blog",
+			Mode: "hugo",
+			Path: blogDir,
+			Start: func(context.Context) (*Runtime, error) {
+				return &Runtime{
+					Name:     "blog",
+					Mode:     "hugo",
+					Path:     blogDir,
+					Store:    workspace.NewHugoWorkspace(blogDir),
+					Renderer: &fakeRenderer{preview: preview.Preview{ArticleHTML: "<article>Blog</article>"}},
+				}, nil
+			},
+		},
+		{
+			Name: "journal",
+			Mode: "markdown",
+			Path: journalDir,
+			Start: func(context.Context) (*Runtime, error) {
+				ws := workspace.NewMarkdownWorkspace(journalDir)
+				return &Runtime{
+					Name:     "journal",
+					Mode:     "markdown",
+					Path:     journalDir,
+					Store:    ws,
+					Renderer: markdown.NewRenderer(ws, journalDir),
+				}, nil
+			},
+		},
+	}, "blog")
+	if err != nil {
+		t.Fatalf("NewManager() error: %v", err)
+	}
+	defer func() { _ = mgr.Close() }()
+
+	srv := NewWithManager(mgr, nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
+
+	// Switch to journal workspace.
+	swRec := httptest.NewRecorder()
+	srv.ServeHTTP(swRec, httptest.NewRequest(http.MethodPost, "/api/workspaces/active", strings.NewReader(`{"name":"journal"}`)))
+	if swRec.Code != http.StatusOK || !strings.Contains(swRec.Body.String(), `"workspaceMode":"markdown"`) {
+		t.Fatalf("switch to journal failed: status=%d body=%s", swRec.Code, swRec.Body.String())
+	}
+
+	// Create and preview a journal entry via goldmark.
+	crRec := httptest.NewRecorder()
+	srv.ServeHTTP(crRec, httptest.NewRequest(http.MethodPost, "/api/posts", strings.NewReader(`{"title":"Evening Thoughts"}`)))
+	if crRec.Code != http.StatusCreated {
+		t.Fatalf("create journal entry failed: status=%d body=%s", crRec.Code, crRec.Body.String())
+	}
+	var created struct {
+		Post workspace.Post `json:"post"`
+	}
+	_ = json.Unmarshal(crRec.Body.Bytes(), &created)
+
+	prevRec := httptest.NewRecorder()
+	srv.ServeHTTP(prevRec, httptest.NewRequest(http.MethodGet, "/api/preview/"+created.Post.Slug, nil))
+	if prevRec.Code != http.StatusOK || !strings.Contains(prevRec.Body.String(), "Evening Thoughts") {
+		t.Fatalf("journal preview failed: status=%d body=%s", prevRec.Code, prevRec.Body.String())
+	}
+
+	// Unknown workspace returns 404.
+	badSw := httptest.NewRecorder()
+	srv.ServeHTTP(badSw, httptest.NewRequest(http.MethodPost, "/api/workspaces/active", strings.NewReader(`{"name":"nope"}`)))
+	if badSw.Code != http.StatusNotFound {
+		t.Errorf("unknown workspace status = %d, want 404", badSw.Code)
+	}
+}
+
+func uploadMultipart(t *testing.T, handler http.Handler, urlPath, filename string, content []byte) *httptest.ResponseRecorder {
+	t.Helper()
+	var body bytes.Buffer
+	writer := multipart.NewWriter(&body)
+	part, err := writer.CreateFormFile("file", filename)
+	if err != nil {
+		t.Fatalf("create form file: %v", err)
+	}
+	if _, err := part.Write(content); err != nil {
+		t.Fatalf("write form content: %v", err)
+	}
+	if err := writer.Close(); err != nil {
+		t.Fatalf("close multipart writer: %v", err)
+	}
+
+	req := httptest.NewRequest(http.MethodPost, urlPath, &body)
+	req.Header.Set("Content-Type", writer.FormDataContentType())
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	return rec
 }

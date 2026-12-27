@@ -4,53 +4,77 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"io/fs"
 	"log/slog"
 	"net/http"
 	"strconv"
 
-	"github.com/nkurien/typewriter/internal/hugo"
+	"github.com/nkurien/typewriter/internal/preview"
 	"github.com/nkurien/typewriter/internal/workspace"
 )
 
+const maxAssetUploadBytes = 15 << 20 // 15 MiB
+
 // Renderer abstracts post preview rendering and static site asset proxying.
-// Defining this interface in the consumer package lets v1 (Hugo) and a future
-// v2 (goldmark) plug into the HTTP server without coupling.
+// Defining this interface in the consumer package lets v1 (Hugo) and v2
+// (goldmark Markdown) plug into the HTTP server without coupling.
 type Renderer interface {
 	BuildGeneration() uint64
-	Render(ctx context.Context, urlSlug string, waitAfterGen uint64) (hugo.Preview, error)
+	Render(ctx context.Context, urlSlug string, waitAfterGen uint64) (preview.Preview, error)
 	ProxyHandler() http.Handler
 }
 
-// AppInfo surfaces active workspace metadata to the frontend.
+// AppInfo surfaces active and configured workspace metadata to the frontend.
 type AppInfo struct {
-	WorkspaceName string `json:"workspaceName"`
-	WorkspaceMode string `json:"workspaceMode"`
-	SitePath      string `json:"sitePath"`
+	WorkspaceName string           `json:"workspaceName"`
+	WorkspaceMode string           `json:"workspaceMode"`
+	SitePath      string           `json:"sitePath"`
+	Workspaces    []WorkspaceEntry `json:"workspaces"`
 }
 
-// Server serves typewriter's JSON API, Hugo asset proxy, and embedded UI.
+// Server serves typewriter's JSON API, site asset proxy, and embedded UI.
 type Server struct {
-	ws       workspace.Workspace
-	renderer Renderer
+	manager  *Manager
 	staticFS fs.FS
-	info     AppInfo
 	logger   *slog.Logger
 	mux      *http.ServeMux
 }
 
-// New constructs the HTTP handler wiring workspace storage, preview rendering,
-// and embedded static assets together.
+// New constructs a single-workspace Server (handy for tests and simple wiring).
 func New(ws workspace.Workspace, renderer Renderer, staticFS fs.FS, info AppInfo, logger *slog.Logger) *Server {
+	name := info.WorkspaceName
+	if name == "" {
+		name = "default"
+	}
+	mgr, _ := NewManager(context.Background(), []WorkspaceSpec{
+		{
+			Name: name,
+			Mode: info.WorkspaceMode,
+			Path: info.SitePath,
+			Start: func(context.Context) (*Runtime, error) {
+				return &Runtime{
+					Name:     name,
+					Mode:     info.WorkspaceMode,
+					Path:     info.SitePath,
+					Store:    ws,
+					Renderer: renderer,
+				}, nil
+			},
+		},
+	}, name)
+	return NewWithManager(mgr, staticFS, logger)
+}
+
+// NewWithManager constructs an HTTP Server backed by a multi-workspace Manager.
+func NewWithManager(manager *Manager, staticFS fs.FS, logger *slog.Logger) *Server {
 	if logger == nil {
 		logger = slog.Default()
 	}
 
 	s := &Server{
-		ws:       ws,
-		renderer: renderer,
+		manager:  manager,
 		staticFS: staticFS,
-		info:     info,
 		logger:   logger,
 		mux:      http.NewServeMux(),
 	}
@@ -65,16 +89,16 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) routes() {
 	s.mux.HandleFunc("GET /api/meta", s.handleMeta)
+	s.mux.HandleFunc("POST /api/workspaces/active", s.handleSwitchWorkspace)
 	s.mux.HandleFunc("GET /api/posts", s.handleListPosts)
 	s.mux.HandleFunc("POST /api/posts", s.handleCreatePost)
 	s.mux.HandleFunc("GET /api/posts/{slug}", s.handleGetPost)
 	s.mux.HandleFunc("PUT /api/posts/{slug}", s.handleSavePost)
 	s.mux.HandleFunc("DELETE /api/posts/{slug}", s.handleDeletePost)
+	s.mux.HandleFunc("POST /api/posts/{slug}/assets", s.handleUploadAsset)
 	s.mux.HandleFunc("GET /api/preview/{slug}", s.handlePreviewPost)
 
-	if s.renderer != nil && s.renderer.ProxyHandler() != nil {
-		s.mux.Handle("/hugo/", s.renderer.ProxyHandler())
-	}
+	s.mux.Handle("/site/", http.HandlerFunc(s.handleSiteAssets))
 
 	if s.staticFS != nil {
 		fileServer := http.FileServerFS(s.staticFS)
@@ -86,11 +110,30 @@ func (s *Server) routes() {
 }
 
 func (s *Server) handleMeta(w http.ResponseWriter, _ *http.Request) {
-	writeJSON(w, http.StatusOK, s.info)
+	writeJSON(w, http.StatusOK, s.manager.Info())
+}
+
+func (s *Server) handleSwitchWorkspace(w http.ResponseWriter, r *http.Request) {
+	r.Body = http.MaxBytesReader(w, r.Body, 1<<16)
+	var req struct {
+		Name string `json:"name"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid JSON request body")
+		return
+	}
+
+	info, err := s.manager.Activate(r.Context(), req.Name)
+	if err != nil {
+		s.writeDomainError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, info)
 }
 
 func (s *Server) handleListPosts(w http.ResponseWriter, r *http.Request) {
-	posts, err := s.ws.List(r.Context())
+	rt := s.manager.Active()
+	posts, err := rt.Store.List(r.Context())
 	if err != nil {
 		s.writeDomainError(w, err)
 		return
@@ -110,12 +153,13 @@ func (s *Server) handleCreatePost(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	rt := s.manager.Active()
 	var genBefore uint64
-	if s.renderer != nil {
-		genBefore = s.renderer.BuildGeneration()
+	if rt.Renderer != nil {
+		genBefore = rt.Renderer.BuildGeneration()
 	}
 
-	post, err := s.ws.Create(r.Context(), req.Title)
+	post, err := rt.Store.Create(r.Context(), req.Title)
 	if err != nil {
 		s.writeDomainError(w, err)
 		return
@@ -129,7 +173,8 @@ func (s *Server) handleCreatePost(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleGetPost(w http.ResponseWriter, r *http.Request) {
 	slug := r.PathValue("slug")
-	post, err := s.ws.Get(r.Context(), slug)
+	rt := s.manager.Active()
+	post, err := rt.Store.Get(r.Context(), slug)
 	if err != nil {
 		s.writeDomainError(w, err)
 		return
@@ -147,12 +192,13 @@ func (s *Server) handleSavePost(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	rt := s.manager.Active()
 	var genBefore uint64
-	if s.renderer != nil {
-		genBefore = s.renderer.BuildGeneration()
+	if rt.Renderer != nil {
+		genBefore = rt.Renderer.BuildGeneration()
 	}
 
-	post, err := s.ws.Save(r.Context(), slug, update)
+	post, err := rt.Store.Save(r.Context(), slug, update)
 	if err != nil {
 		s.writeDomainError(w, err)
 		return
@@ -166,21 +212,73 @@ func (s *Server) handleSavePost(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleDeletePost(w http.ResponseWriter, r *http.Request) {
 	slug := r.PathValue("slug")
-	if err := s.ws.Delete(r.Context(), slug); err != nil {
+	rt := s.manager.Active()
+	if err := rt.Store.Delete(r.Context(), slug); err != nil {
 		s.writeDomainError(w, err)
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
 }
 
+func (s *Server) handleUploadAsset(w http.ResponseWriter, r *http.Request) {
+	slug := r.PathValue("slug")
+	rt := s.manager.Active()
+
+	assetStore, ok := rt.Store.(workspace.AssetStore)
+	if !ok {
+		writeError(w, http.StatusNotImplemented, "active workspace does not support image uploads")
+		return
+	}
+
+	r.Body = http.MaxBytesReader(w, r.Body, maxAssetUploadBytes)
+	if err := r.ParseMultipartForm(maxAssetUploadBytes); err != nil {
+		writeError(w, http.StatusBadRequest, "failed to parse image upload (max 15 MB)")
+		return
+	}
+
+	file, header, err := r.FormFile("file")
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "missing multipart form field \"file\"")
+		return
+	}
+	defer func() { _ = file.Close() }()
+
+	data, err := io.ReadAll(file)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "failed to read uploaded file")
+		return
+	}
+	if len(data) == 0 {
+		writeError(w, http.StatusBadRequest, "uploaded image is empty")
+		return
+	}
+
+	var genBefore uint64
+	if rt.Renderer != nil {
+		genBefore = rt.Renderer.BuildGeneration()
+	}
+
+	saved, err := assetStore.SaveAsset(r.Context(), slug, header.Filename, data)
+	if err != nil {
+		s.writeDomainError(w, err)
+		return
+	}
+
+	writeJSON(w, http.StatusCreated, map[string]any{
+		"asset":    saved,
+		"buildGen": genBefore,
+	})
+}
+
 func (s *Server) handlePreviewPost(w http.ResponseWriter, r *http.Request) {
-	if s.renderer == nil {
+	rt := s.manager.Active()
+	if rt.Renderer == nil {
 		writeError(w, http.StatusServiceUnavailable, "preview renderer unavailable")
 		return
 	}
 
 	slug := r.PathValue("slug")
-	post, err := s.ws.Get(r.Context(), slug)
+	post, err := rt.Store.Get(r.Context(), slug)
 	if err != nil {
 		s.writeDomainError(w, err)
 		return
@@ -193,20 +291,29 @@ func (s *Server) handlePreviewPost(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	preview, err := s.renderer.Render(r.Context(), post.URLSlug, afterGen)
+	result, err := rt.Renderer.Render(r.Context(), post.URLSlug, afterGen)
 	if err != nil {
 		s.writeDomainError(w, err)
 		return
 	}
 
-	writeJSON(w, http.StatusOK, preview)
+	writeJSON(w, http.StatusOK, result)
+}
+
+func (s *Server) handleSiteAssets(w http.ResponseWriter, r *http.Request) {
+	rt := s.manager.Active()
+	if rt == nil || rt.Renderer == nil || rt.Renderer.ProxyHandler() == nil {
+		http.NotFound(w, r)
+		return
+	}
+	rt.Renderer.ProxyHandler().ServeHTTP(w, r)
 }
 
 func (s *Server) writeDomainError(w http.ResponseWriter, err error) {
 	switch {
-	case errors.Is(err, workspace.ErrNotFound), errors.Is(err, hugo.ErrPreviewNotFound):
+	case errors.Is(err, workspace.ErrNotFound), errors.Is(err, preview.ErrNotFound), errors.Is(err, ErrWorkspaceNotFound):
 		writeError(w, http.StatusNotFound, err.Error())
-	case errors.Is(err, workspace.ErrInvalidSlug), errors.Is(err, workspace.ErrInvalidFrontmatter):
+	case errors.Is(err, workspace.ErrInvalidSlug), errors.Is(err, workspace.ErrInvalidFrontmatter), errors.Is(err, workspace.ErrUnsupportedAsset):
 		writeError(w, http.StatusBadRequest, err.Error())
 	default:
 		s.logger.Error("request failed", "err", err)
