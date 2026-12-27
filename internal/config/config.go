@@ -13,16 +13,19 @@ import (
 const (
 	DefaultPort          = 3030
 	DefaultWorkspaceName = "blog"
+	DefaultContentDir    = "content/posts"
+	DefaultURLPrefix     = "/posts"
 	ModeHugo             = "hugo"
 	ModeMarkdown         = "markdown"
 )
 
 // WorkspaceConfig describes a configured writing workspace.
-// v1 supports mode "hugo"; v2 will add mode "markdown" (e.g. a local journal).
 type WorkspaceConfig struct {
-	Name string `yaml:"name"`
-	Mode string `yaml:"mode"`
-	Path string `yaml:"path"`
+	Name       string `yaml:"name"`
+	Mode       string `yaml:"mode"`
+	Path       string `yaml:"path"`
+	ContentDir string `yaml:"content_dir,omitempty"`
+	URLPrefix  string `yaml:"url_prefix,omitempty"`
 }
 
 // Config is the top-level ~/.config/typewriter/config.yaml schema.
@@ -41,21 +44,68 @@ func DefaultPath() (string, error) {
 	return filepath.Join(home, ".config", "typewriter", "config.yaml"), nil
 }
 
-// DefaultConfig returns sensible defaults when no config file exists yet.
+// DefaultConfig returns a zero-config default pointing at the current working
+// directory, auto-detecting Hugo vs plain Markdown mode.
 func DefaultConfig() Config {
-	home, _ := os.UserHomeDir()
-	defaultSite := filepath.Join(home, "desktop", "personal-website")
-	return Config{
-		DefaultWorkspace: DefaultWorkspaceName,
-		Port:             DefaultPort,
-		Workspaces: []WorkspaceConfig{
-			{
-				Name: DefaultWorkspaceName,
-				Mode: ModeHugo,
-				Path: defaultSite,
-			},
-		},
+	cwd, err := os.Getwd()
+	if err != nil {
+		cwd = "."
 	}
+	return DefaultConfigForDir(cwd)
+}
+
+// DefaultConfigForDir inspects dir and configures either a Hugo workspace
+// (when a Hugo config file is found) or a plain Markdown workspace.
+func DefaultConfigForDir(dir string) Config {
+	name := filepath.Base(dir)
+	if name == "" || name == "." || name == string(filepath.Separator) {
+		name = DefaultWorkspaceName
+	}
+
+	ws := WorkspaceConfig{
+		Name: name,
+		Mode: ModeMarkdown,
+		Path: dir,
+	}
+
+	if IsHugoSite(dir) {
+		ws.Mode = ModeHugo
+		ws.ContentDir, ws.URLPrefix = DetectHugoContentSection(dir)
+	}
+
+	return Config{
+		DefaultWorkspace: ws.Name,
+		Port:             DefaultPort,
+		Workspaces:       []WorkspaceConfig{ws},
+	}
+}
+
+// IsHugoSite reports whether dir contains a Hugo configuration file or directory.
+func IsHugoSite(dir string) bool {
+	candidates := []string{
+		"hugo.toml", "hugo.yaml", "hugo.yml", "hugo.json",
+		"config.toml", "config.yaml", "config.yml", "config.json",
+		filepath.Join("config", "_default"),
+	}
+	for _, rel := range candidates {
+		if _, err := os.Stat(filepath.Join(dir, rel)); err == nil {
+			return true
+		}
+	}
+	return false
+}
+
+// DetectHugoContentSection chooses a sensible default content directory and URL
+// prefix for a Hugo site, falling back to content/posts and /posts.
+func DetectHugoContentSection(siteDir string) (contentDir, urlPrefix string) {
+	sections := []string{"posts", "blog", "post", "articles"}
+	for _, sec := range sections {
+		candidate := filepath.Join(siteDir, "content", sec)
+		if info, err := os.Stat(candidate); err == nil && info.IsDir() {
+			return filepath.ToSlash(filepath.Join("content", sec)), "/" + sec
+		}
+	}
+	return DefaultContentDir, DefaultURLPrefix
 }
 
 // Load reads config from path (or DefaultPath if empty).
@@ -89,15 +139,20 @@ func Load(path string) (Config, error) {
 // path override (and optional --mode) ahead of a named workspace lookup.
 func (c Config) ResolveWorkspace(name, siteOverride, modeOverride string) (WorkspaceConfig, error) {
 	if siteOverride != "" {
+		expanded := expandHome(siteOverride)
 		mode := modeOverride
 		if mode == "" {
 			mode = ModeHugo
 		}
-		return WorkspaceConfig{
-			Name: "site",
+		ws := WorkspaceConfig{
+			Name: filepath.Base(expanded),
 			Mode: mode,
-			Path: expandHome(siteOverride),
-		}, nil
+			Path: expanded,
+		}
+		if ws.Name == "" || ws.Name == "." || ws.Name == string(filepath.Separator) {
+			ws.Name = "site"
+		}
+		return normaliseWorkspace(ws), nil
 	}
 
 	target := name
@@ -107,11 +162,7 @@ func (c Config) ResolveWorkspace(name, siteOverride, modeOverride string) (Works
 
 	for _, ws := range c.Workspaces {
 		if ws.Name == target {
-			if ws.Mode == "" {
-				ws.Mode = ModeHugo
-			}
-			ws.Path = expandHome(ws.Path)
-			return ws, nil
+			return normaliseWorkspace(ws), nil
 		}
 	}
 
@@ -127,15 +178,31 @@ func applyDefaults(cfg Config) Config {
 		cfg.Workspaces = defaults.Workspaces
 	}
 	for i := range cfg.Workspaces {
-		if cfg.Workspaces[i].Mode == "" {
-			cfg.Workspaces[i].Mode = ModeHugo
-		}
-		cfg.Workspaces[i].Path = expandHome(cfg.Workspaces[i].Path)
+		cfg.Workspaces[i] = normaliseWorkspace(cfg.Workspaces[i])
 	}
 	if cfg.DefaultWorkspace == "" {
 		cfg.DefaultWorkspace = cfg.Workspaces[0].Name
 	}
 	return cfg
+}
+
+func normaliseWorkspace(ws WorkspaceConfig) WorkspaceConfig {
+	if ws.Mode == "" {
+		ws.Mode = ModeHugo
+	}
+	ws.Path = expandHome(ws.Path)
+	if ws.Mode == ModeHugo {
+		if ws.ContentDir == "" {
+			ws.ContentDir, _ = DetectHugoContentSection(ws.Path)
+		}
+		ws.ContentDir = filepath.ToSlash(strings.Trim(ws.ContentDir, "/"))
+		if ws.URLPrefix == "" {
+			// Derive URL prefix from the last segment of content_dir (e.g. content/blog -> /blog).
+			ws.URLPrefix = "/" + filepath.Base(ws.ContentDir)
+		}
+		ws.URLPrefix = "/" + strings.Trim(ws.URLPrefix, "/")
+	}
+	return ws
 }
 
 func expandHome(p string) string {

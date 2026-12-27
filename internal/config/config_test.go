@@ -16,11 +16,32 @@ func TestLoadMissingFileReturnsDefaults(t *testing.T) {
 	if cfg.Port != DefaultPort {
 		t.Errorf("Port = %d, want %d", cfg.Port, DefaultPort)
 	}
-	if cfg.DefaultWorkspace != DefaultWorkspaceName {
-		t.Errorf("DefaultWorkspace = %q, want %q", cfg.DefaultWorkspace, DefaultWorkspaceName)
-	}
-	if len(cfg.Workspaces) != 1 || cfg.Workspaces[0].Mode != ModeHugo {
+	if len(cfg.Workspaces) != 1 || cfg.Workspaces[0].Path == "" {
 		t.Fatalf("unexpected default workspaces: %+v", cfg.Workspaces)
+	}
+}
+
+func TestDefaultConfigForDirAutoDetectsHugoAndMarkdown(t *testing.T) {
+	// Plain directory -> mode: markdown.
+	notesDir := t.TempDir()
+	mdCfg := DefaultConfigForDir(notesDir)
+	if mdCfg.Workspaces[0].Mode != ModeMarkdown {
+		t.Errorf("plain dir Mode = %q, want %q", mdCfg.Workspaces[0].Mode, ModeMarkdown)
+	}
+
+	// Hugo site with content/blog -> mode: hugo, content/blog, /blog.
+	hugoDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(hugoDir, "hugo.toml"), []byte("title = 'Blog'\n"), 0o644); err != nil {
+		t.Fatalf("write hugo.toml: %v", err)
+	}
+	if err := os.MkdirAll(filepath.Join(hugoDir, "content", "blog"), 0o755); err != nil {
+		t.Fatalf("mkdir content/blog: %v", err)
+	}
+
+	hugoCfg := DefaultConfigForDir(hugoDir)
+	ws := hugoCfg.Workspaces[0]
+	if ws.Mode != ModeHugo || ws.ContentDir != "content/blog" || ws.URLPrefix != "/blog" {
+		t.Errorf("unexpected Hugo auto-detected workspace: %+v", ws)
 	}
 }
 
@@ -35,6 +56,8 @@ workspaces:
   - name: blog
     mode: hugo
     path: ~/desktop/personal-website
+    content_dir: content/articles
+    url_prefix: /writing
   - name: journal
     mode: markdown
     path: /tmp/journal
@@ -58,6 +81,9 @@ workspaces:
 	}
 	if ws.Name != "blog" || ws.Mode != ModeHugo {
 		t.Errorf("unexpected default workspace: %+v", ws)
+	}
+	if ws.ContentDir != "content/articles" || ws.URLPrefix != "/writing" {
+		t.Errorf("custom content_dir/url_prefix = %q / %q", ws.ContentDir, ws.URLPrefix)
 	}
 	if ws.Path == "~/desktop/personal-website" {
 		t.Errorf("expected ~ to be expanded in workspace path, got %q", ws.Path)
