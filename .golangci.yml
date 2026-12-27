@@ -9,3 +9,5 @@ linters:
   settings:
     misspell:
       locale: UK
+      ignore-rules:
+        - color

@@ -85,7 +85,7 @@ func Load(path string) (Config, error) {
 	return applyDefaults(cfg), nil
 }
 
-// ResolveWorkspace selects the active workspace, honoring an explicit --site
+// ResolveWorkspace selects the active workspace, honouring an explicit --site
 // path override ahead of a named workspace lookup.
 func (c Config) ResolveWorkspace(name, siteOverride string) (WorkspaceConfig, error) {
 	if siteOverride != "" {

@@ -256,7 +256,7 @@ func (s *Server) fetchAndExtract(ctx context.Context, reqURL, pagePath string) (
 	if err != nil {
 		return Preview{}, 0, fmt.Errorf("fetch hugo preview: %w", err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 
 	if resp.StatusCode != http.StatusOK {
 		_, _ = io.Copy(io.Discard, resp.Body)
@@ -357,6 +357,6 @@ func findFreePort() (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	defer ln.Close()
+	defer func() { _ = ln.Close() }()
 	return ln.Addr().(*net.TCPAddr).Port, nil
 }

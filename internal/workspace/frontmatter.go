@@ -20,13 +20,13 @@ type Metadata struct {
 
 // SplitDocument separates YAML frontmatter (delimited by ---) from the Markdown body.
 func SplitDocument(raw string) (frontmatter string, hasFrontmatter bool, body string) {
-	normalized := strings.ReplaceAll(raw, "\r\n", "\n")
+	normalised := strings.ReplaceAll(raw, "\r\n", "\n")
 
-	if !strings.HasPrefix(normalized, "---\n") && normalized != "---" {
-		return "", false, normalized
+	if !strings.HasPrefix(normalised, "---\n") && normalised != "---" {
+		return "", false, normalised
 	}
 
-	rest := strings.TrimPrefix(normalized, "---\n")
+	rest := strings.TrimPrefix(normalised, "---\n")
 	lines := strings.Split(rest, "\n")
 
 	for i, line := range lines {
@@ -46,7 +46,7 @@ func SplitDocument(raw string) (frontmatter string, hasFrontmatter bool, body st
 	}
 
 	// Opening --- without a closing delimiter: treat as plain body.
-	return "", false, normalized
+	return "", false, normalised
 }
 
 // FormatDocument combines YAML frontmatter and Markdown body back into a file.
@@ -177,7 +177,7 @@ func parseMappingNode(rawYAML string) (*yaml.Node, *yaml.Node, error) {
 	var doc yaml.Node
 	if strings.TrimSpace(rawYAML) != "" {
 		if err := yaml.Unmarshal([]byte(rawYAML), &doc); err != nil {
-			return nil, nil, fmt.Errorf("%w: %v", ErrInvalidFrontmatter, err)
+			return nil, nil, fmt.Errorf("%w: %w", ErrInvalidFrontmatter, err)
 		}
 	}
 
