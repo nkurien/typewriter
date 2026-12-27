@@ -139,9 +139,10 @@ func buildWorkspaceSpecs(cfg config.Config, activeCfg config.WorkspaceConfig, ad
 	for _, wsCfg := range cfgs {
 		wc := wsCfg
 		specs = append(specs, server.WorkspaceSpec{
-			Name: wc.Name,
-			Mode: wc.Mode,
-			Path: wc.Path,
+			Name:       wc.Name,
+			Mode:       wc.Mode,
+			Path:       wc.Path,
+			ContentDir: wc.ContentDir,
 			Start: func(ctx context.Context) (*server.Runtime, error) {
 				return startWorkspaceRuntime(ctx, wc, logger)
 			},
@@ -157,7 +158,7 @@ func startWorkspaceRuntime(ctx context.Context, wc config.WorkspaceConfig, logge
 			return nil, fmt.Errorf("hugo site directory %q does not exist or is not a directory", wc.Path)
 		}
 		logger.Info("starting hugo preview server", "workspace", wc.Name, "site", wc.Path)
-		hugoSrv, err := hugo.Start(ctx, wc.Path, logger)
+		hugoSrv, err := hugo.StartWithPrefix(ctx, wc.Path, wc.URLPrefix, logger)
 		if err != nil {
 			return nil, err
 		}
@@ -165,7 +166,7 @@ func startWorkspaceRuntime(ctx context.Context, wc config.WorkspaceConfig, logge
 			Name:     wc.Name,
 			Mode:     wc.Mode,
 			Path:     wc.Path,
-			Store:    workspace.NewHugoWorkspace(wc.Path),
+			Store:    workspace.NewHugoWorkspaceWithOptions(wc.Path, wc.ContentDir, wc.URLPrefix),
 			Renderer: hugoSrv,
 			CloseFn:  hugoSrv.Close,
 		}, nil
@@ -198,6 +199,8 @@ func openBrowser(targetURL string) {
 		cmd = exec.Command("open", targetURL)
 	case "linux":
 		cmd = exec.Command("xdg-open", targetURL)
+	case "windows":
+		cmd = exec.Command("rundll32", "url.dll,FileProtocolHandler", targetURL)
 	default:
 		return
 	}

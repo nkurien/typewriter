@@ -9,6 +9,7 @@ const STORAGE = {
 const state = {
   workspaceName: 'blog',
   workspaceMode: 'hugo',
+  contentDir: 'content/posts',
   workspaces: [],
   posts: [],
   currentPost: null,
@@ -162,6 +163,7 @@ function lastSlugKey() {
 function applyWorkspaceMeta(info) {
   state.workspaceName = info.workspaceName || 'blog';
   state.workspaceMode = info.workspaceMode || 'hugo';
+  state.contentDir = info.contentDir || 'content/posts';
   state.workspaces = Array.isArray(info.workspaces) ? info.workspaces : [];
 
   const isMarkdown = state.workspaceMode === 'markdown';
@@ -312,8 +314,8 @@ function populateEditor(post) {
     relPath = `${post.slug}.md`;
   } else {
     relPath = post.isBundle
-      ? `content/posts/${post.slug}/index.md`
-      : `content/posts/${post.slug}.md`;
+      ? `${state.contentDir}/${post.slug}/index.md`
+      : `${state.contentDir}/${post.slug}.md`;
   }
   els.postPath.textContent = relPath;
   document.title = `${post.title || post.slug} - typewriter`;
@@ -901,7 +903,7 @@ function updateNewPostSlugPreview() {
     els.newPostSlugPreview.textContent = filename;
     return;
   }
-  els.newPostSlugPreview.textContent = `content/posts/${slugifyPreview(raw)}.md`;
+  els.newPostSlugPreview.textContent = `${state.contentDir}/${slugifyPreview(raw)}.md`;
 }
 
 function openNewPostDialog() {

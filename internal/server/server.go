@@ -30,6 +30,7 @@ type AppInfo struct {
 	WorkspaceName string           `json:"workspaceName"`
 	WorkspaceMode string           `json:"workspaceMode"`
 	SitePath      string           `json:"sitePath"`
+	ContentDir    string           `json:"contentDir,omitempty"`
 	Workspaces    []WorkspaceEntry `json:"workspaces"`
 }
 

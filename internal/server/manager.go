@@ -33,10 +33,11 @@ type Runtime struct {
 // WorkspaceSpec registers a configured workspace with a lazy Start function
 // so Hugo is only spawned when a Hugo workspace is actually activated.
 type WorkspaceSpec struct {
-	Name  string
-	Mode  string
-	Path  string
-	Start func(ctx context.Context) (*Runtime, error)
+	Name       string
+	Mode       string
+	Path       string
+	ContentDir string
+	Start      func(ctx context.Context) (*Runtime, error)
 }
 
 // Manager owns configured workspaces, lazily starts runtimes on demand,
@@ -144,6 +145,7 @@ func (m *Manager) infoLocked() AppInfo {
 		WorkspaceName: activeSpec.Name,
 		WorkspaceMode: activeSpec.Mode,
 		SitePath:      activeSpec.Path,
+		ContentDir:    activeSpec.ContentDir,
 		Workspaces:    entries,
 	}
 }

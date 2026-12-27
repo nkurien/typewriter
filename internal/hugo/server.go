@@ -14,7 +14,6 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 
 	"github.com/nkurien/typewriter/internal/preview"
@@ -27,6 +26,7 @@ const AssetPrefix = "/site"
 // tracks live rebuild generations, extracts post preview HTML, and proxies assets.
 type Server struct {
 	siteDir    string
+	urlPrefix  string
 	port       int
 	baseURL    string
 	cmd        *exec.Cmd
@@ -48,11 +48,21 @@ type Server struct {
 	closeOnce sync.Once
 }
 
-// Start launches `hugo server -D` against siteDir and waits until it serves HTTP.
+// Start launches `hugo server -D` against siteDir using the default /posts URL prefix.
 func Start(ctx context.Context, siteDir string, logger *slog.Logger) (*Server, error) {
+	return StartWithPrefix(ctx, siteDir, "/posts", logger)
+}
+
+// StartWithPrefix launches `hugo server -D` against siteDir using urlPrefix
+// (e.g. "/posts" or "/blog") when fetching single-post previews.
+func StartWithPrefix(ctx context.Context, siteDir, urlPrefix string, logger *slog.Logger) (*Server, error) {
 	if logger == nil {
 		logger = slog.Default()
 	}
+	if urlPrefix == "" {
+		urlPrefix = "/posts"
+	}
+	urlPrefix = "/" + strings.Trim(urlPrefix, "/")
 
 	hugoBin, err := exec.LookPath("hugo")
 	if err != nil {
@@ -84,9 +94,7 @@ func Start(ctx context.Context, siteDir string, logger *slog.Logger) (*Server, e
 
 	cmd := exec.Command(hugoBin, args...)
 	cmd.Dir = siteDir
-	// Place Hugo in its own process group so Close() tears down any child
-	// processes cleanly on Ctrl+C / SIGTERM.
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	configureProcessGroup(cmd)
 
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
@@ -113,6 +121,7 @@ func Start(ctx context.Context, siteDir string, logger *slog.Logger) (*Server, e
 
 	s := &Server{
 		siteDir:     siteDir,
+		urlPrefix:   urlPrefix,
 		port:        port,
 		baseURL:     baseURL,
 		cmd:         cmd,
@@ -190,7 +199,7 @@ func (s *Server) Render(ctx context.Context, urlSlug string, waitAfterGen uint64
 		s.WaitForRebuild(ctx, waitAfterGen, 1500*time.Millisecond)
 	}
 
-	pagePath := "/posts/" + url.PathEscape(urlSlug) + "/"
+	pagePath := s.urlPrefix + "/" + url.PathEscape(urlSlug) + "/"
 	reqURL := s.baseURL + pagePath
 
 	// Newly created posts may take a moment for Hugo's fsnotify watcher to pick up.
@@ -234,16 +243,7 @@ func (s *Server) Close() error {
 		if s.cmd == nil || s.cmd.Process == nil {
 			return
 		}
-		pid := s.cmd.Process.Pid
-		// Signal the entire process group (-pid) first with SIGTERM.
-		_ = syscall.Kill(-pid, syscall.SIGTERM)
-
-		select {
-		case <-s.doneCh:
-		case <-time.After(2 * time.Second):
-			_ = syscall.Kill(-pid, syscall.SIGKILL)
-			<-s.doneCh
-		}
+		terminateProcessGroup(s.cmd, s.doneCh)
 	})
 	return nil
 }
