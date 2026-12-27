@@ -59,7 +59,7 @@ func DefaultConfig() Config {
 }
 
 // Load reads config from path (or DefaultPath if empty).
-// A missing file is not an error — DefaultConfig is returned instead.
+// A missing file is not an error. DefaultConfig is returned instead.
 func Load(path string) (Config, error) {
 	if path == "" {
 		var err error

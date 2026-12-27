@@ -189,7 +189,7 @@ function renderWorkspaceSwitcher() {
     btn.className = 'workspace-tab';
     if (ws.active) btn.classList.add('is-active');
     btn.textContent = ws.name;
-    btn.title = `${ws.name} (${ws.mode}) — ${ws.path}`;
+    btn.title = `${ws.name} (${ws.mode}): ${ws.path}`;
     btn.setAttribute('aria-pressed', String(Boolean(ws.active)));
     btn.addEventListener('click', () => {
       if (!ws.active) switchWorkspace(ws.name);
@@ -316,7 +316,7 @@ function populateEditor(post) {
       : `content/posts/${post.slug}.md`;
   }
   els.postPath.textContent = relPath;
-  document.title = `${post.title || post.slug} — typewriter`;
+  document.title = `${post.title || post.slug} - typewriter`;
 }
 
 function renderPostList() {
@@ -443,7 +443,7 @@ async function flushSave() {
       renderTagChips();
     }
     els.rawYAMLError.hidden = true;
-    document.title = `${saved.title || saved.slug} — typewriter`;
+    document.title = `${saved.title || saved.slug} - typewriter`;
 
     // Update summary in drawer list without refetching all files.
     const idx = state.posts.findIndex((p) => p.slug === saved.slug);
@@ -907,7 +907,7 @@ function updateNewPostSlugPreview() {
 function openNewPostDialog() {
   const isMarkdown = state.workspaceMode === 'markdown';
   els.newPostTitleHeading.textContent = isMarkdown ? 'New journal entry' : 'New draft';
-  els.newPostInput.placeholder = isMarkdown ? 'Optional title (blank uses today’s date)' : 'e.g. Notes on calm software';
+  els.newPostInput.placeholder = isMarkdown ? "Optional title (blank uses today's date)" : 'e.g. Notes on Go';
   els.newPostInput.required = !isMarkdown;
   els.newPostSubmitBtn.textContent = isMarkdown ? 'Create entry' : 'Create draft';
   els.newPostInput.value = '';
@@ -918,7 +918,7 @@ function openNewPostDialog() {
 function openDeletePostDialog() {
   if (!state.currentPost) return;
   const label = state.currentPost.title || state.currentPost.slug;
-  els.deletePostMessage.textContent = `“${label}” will be removed from disk. This cannot be undone.`;
+  els.deletePostMessage.textContent = `"${label}" will be removed from disk. This cannot be undone.`;
   els.deletePostDialog.showModal();
 }
 

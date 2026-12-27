@@ -101,7 +101,7 @@ func run() error {
 	}
 
 	url := fmt.Sprintf("http://%s", ln.Addr().String())
-	fmt.Printf("\n  typewriter is ready at %s\n  workspace: %s (%s) — %s\n  press Ctrl+C to stop\n\n",
+	fmt.Printf("\n  typewriter is ready at %s\n  workspace: %s (%s) at %s\n  press Ctrl+C to stop\n\n",
 		url, activeCfg.Name, activeCfg.Mode, activeCfg.Path)
 
 	if !noOpen {

@@ -94,8 +94,8 @@
           <input id="image-file-input" type="file" accept="image/png,image/jpeg,image/webp,image/gif,image/svg+xml,image/avif" multiple hidden>
 
           <div id="empty-state" class="empty-state" hidden>
-            <h1>A quiet room for writing.</h1>
-            <p>Create your first draft or open the posts drawer to continue writing.</p>
+            <h1>No post selected.</h1>
+            <p>Create a new draft or open the posts drawer to continue writing.</p>
             <button id="btn-empty-new" class="primary-btn" type="button">+ New post</button>
           </div>
 
@@ -232,7 +232,7 @@
     <form method="dialog" id="new-post-form" class="modal-form">
       <label class="modal-field">
         <span>Title</span>
-        <input id="new-post-input" type="text" placeholder="e.g. Notes on calm software" autocomplete="off" autofocus>
+        <input id="new-post-input" type="text" placeholder="e.g. Notes on Go" autocomplete="off" autofocus>
       </label>
       <p id="new-post-slug-preview" class="slug-preview">content/posts/untitled.md</p>
       <div class="modal-actions">

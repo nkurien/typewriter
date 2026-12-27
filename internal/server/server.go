@@ -41,7 +41,7 @@ type Server struct {
 	mux      *http.ServeMux
 }
 
-// New constructs a single-workspace Server (handy for tests and simple wiring).
+// New constructs a single-workspace Server (used in tests and simple setups).
 func New(ws workspace.Workspace, renderer Renderer, staticFS fs.FS, info AppInfo, logger *slog.Logger) *Server {
 	name := info.WorkspaceName
 	if name == "" {

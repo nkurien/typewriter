@@ -1,7 +1,7 @@
 {
   "name": "typewriter",
   "short_name": "typewriter",
-  "description": "Calm, offline-first Markdown writing room for Hugo",
+  "description": "Offline-first local Markdown editor for Hugo and journals",
   "start_url": "/",
   "display": "standalone",
   "background_color": "#faf8f5",

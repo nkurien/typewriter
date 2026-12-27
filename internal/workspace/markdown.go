@@ -12,7 +12,7 @@ import (
 )
 
 // MarkdownWorkspace implements Workspace over a standalone folder of Markdown
-// files (ideal for a private dated journal outside a Hugo site).
+// files (for local dated notes or journals outside a Hugo site).
 type MarkdownWorkspace struct {
 	rootDir string
 	now     func() time.Time
