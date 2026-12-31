@@ -30,7 +30,7 @@ Or from a local clone:
 make install
 ```
 
-Make sure Go's bin directory is on your `PATH` (for example in `~/.zshrc`):
+Make sure Go's bin directory is on your `PATH` (for example in `~/.zshrc` on macOS or `~/.bashrc` on Ubuntu):
 
 ```sh
 export PATH="$HOME/go/bin:$PATH"
@@ -85,9 +85,29 @@ workspaces:
   - name: journal
     mode: markdown
     path: ~/Documents/journal
+  - name: worklog
+    mode: markdown
+    path: ~/work-log
+    template: |
+      yesterday - 
+      today - 
 ```
 
 When more than one workspace is configured, a switcher appears at the top of the posts drawer (`⌘\`). Hugo workspaces start lazily the first time you open them and stay warm if you switch back and forth.
+
+### Entry templates (e.g. daily standup work log)
+
+You can pre-fill new entries in any workspace in two ways:
+
+1. **Inline in `config.yaml`**: add a `template:` field under the workspace (as in the `worklog` example above).
+2. **Per-repo dotfile (zero config)**: place a `.typewriter-template.md` file in the root of your workspace folder (for example inside a standalone `work-log` git repo):
+
+```markdown
+yesterday - 
+today - 
+```
+
+Dotfiles are hidden from the entry list automatically, so cloning your work-log repo on another machine (like an Ubuntu laptop) and running `cd ~/work-log && typewriter` picks up the template with no config file required. When you create a new entry with a blank title, `typewriter` creates `YYYY-MM-DD.md` seeded with the template and places your cursor at the end of the first line.
 
 ### Uploaded images
 
@@ -98,6 +118,8 @@ Supported formats: `.png`, `.jpg`, `.jpeg`, `.gif`, `.webp`, `.svg`, `.avif` (ma
 - **Markdown workspace** (`<dir>/<slug>.md`): saved to `<dir>/assets/<slug>/<file>`, inserted as `![alt](assets/<slug>/<file>)`.
 
 ## Keyboard shortcuts
+
+Use `⌘` on macOS or `Ctrl` on Linux/Windows.
 
 | Shortcut | Action |
 | --- | --- |

@@ -1533,6 +1533,14 @@ els.newPostDialog.addEventListener('close', async () => {
     await loadPosts(result.post.slug);
     toggleDrawer(false);
     els.fieldBody.focus();
+    // If seeded from a template (e.g. "yesterday - \ntoday - \n"), place cursor
+    // at the end of the first line so typing starts immediately.
+    const body = els.fieldBody.value;
+    if (body) {
+      const firstBreak = body.indexOf('\n');
+      const pos = firstBreak >= 0 ? firstBreak : body.length;
+      els.fieldBody.setSelectionRange(pos, pos);
+    }
   } catch (err) {
     setSaveStatus(err.message, true);
   }
@@ -1586,9 +1594,31 @@ window.addEventListener('beforeunload', (e) => {
   }
 });
 
+function adaptPlatformShortcutLabels() {
+  const isMac = /Mac|iPhone|iPad|iPod/i.test(navigator.platform || navigator.userAgent || '');
+  if (isMac) return;
+
+  const replaceSymbols = (s) => s
+    .replace(/⌘\s*⇧\s*/g, 'Ctrl+Shift+')
+    .replace(/⌘\s*/g, 'Ctrl+');
+
+  for (const el of document.querySelectorAll('[title]')) {
+    const t = el.getAttribute('title');
+    if (t && t.includes('⌘')) {
+      el.setAttribute('title', replaceSymbols(t));
+    }
+  }
+  for (const el of document.querySelectorAll('kbd, #btn-structured-yaml, .guide-list dd')) {
+    if (el.textContent && el.textContent.includes('⌘')) {
+      el.textContent = replaceSymbols(el.textContent);
+    }
+  }
+}
+
 // ---------- Boot ----------
 
 (async function init() {
+  adaptPlatformShortcutLabels();
   try {
     if (localStorage.getItem(STORAGE.focusMode) === '1') toggleFocusMode(true);
     if (localStorage.getItem(STORAGE.typewriterMode) === '1') toggleTypewriterMode(true);
