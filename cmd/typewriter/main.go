@@ -12,6 +12,8 @@ import (
 	"os/exec"
 	"os/signal"
 	"runtime"
+	"runtime/debug"
+	"strings"
 	"syscall"
 	"time"
 
@@ -23,6 +25,8 @@ import (
 	"github.com/nkurien/typewriter/internal/workspace"
 )
 
+const installTarget = "github.com/nkurien/typewriter/cmd/typewriter@latest"
+
 func main() {
 	if err := run(); err != nil {
 		fmt.Fprintf(os.Stderr, "typewriter: %v\n", err)
@@ -31,6 +35,16 @@ func main() {
 }
 
 func run() error {
+	if len(os.Args) > 1 {
+		switch os.Args[1] {
+		case "update":
+			return runUpdate()
+		case "version", "--version", "-v":
+			fmt.Println(currentVersion())
+			return nil
+		}
+	}
+
 	var (
 		configPath    string
 		workspaceName string
@@ -194,6 +208,61 @@ func startWorkspaceRuntime(ctx context.Context, wc config.WorkspaceConfig, logge
 	default:
 		return nil, fmt.Errorf("unsupported workspace mode %q (supported: hugo, markdown)", wc.Mode)
 	}
+}
+
+func runUpdate() error {
+	goBin, err := exec.LookPath("go")
+	if err != nil {
+		return fmt.Errorf("go binary not found on PATH: %w", err)
+	}
+
+	fmt.Printf("Updating typewriter (%s)...\n", installTarget)
+	cmd := exec.Command(goBin, "install", installTarget)
+	cmd.Env = withEnvOverride(os.Environ(), "GOPROXY", "direct")
+	cmd.Stdout = os.Stdout
+	cmd.Stderr = os.Stderr
+	if err := cmd.Run(); err != nil {
+		return fmt.Errorf("update failed: %w", err)
+	}
+
+	fmt.Println("typewriter updated. Restart any running instance to use the new version.")
+	return nil
+}
+
+func withEnvOverride(environ []string, key, value string) []string {
+	prefix := key + "="
+	out := make([]string, 0, len(environ)+1)
+	for _, entry := range environ {
+		if !strings.HasPrefix(entry, prefix) {
+			out = append(out, entry)
+		}
+	}
+	return append(out, prefix+value)
+}
+
+func currentVersion() string {
+	info, ok := debug.ReadBuildInfo()
+	if !ok {
+		return "typewriter (unknown version)"
+	}
+	ver := info.Main.Version
+	var rev string
+	for _, setting := range info.Settings {
+		if setting.Key == "vcs.revision" && len(setting.Value) >= 7 {
+			rev = setting.Value[:7]
+			break
+		}
+	}
+	if ver == "" || ver == "(devel)" {
+		if rev != "" {
+			return fmt.Sprintf("typewriter dev (%s)", rev)
+		}
+		return "typewriter dev"
+	}
+	if rev != "" {
+		return fmt.Sprintf("typewriter %s (%s)", ver, rev)
+	}
+	return fmt.Sprintf("typewriter %s", ver)
 }
 
 func openBrowser(targetURL string) {

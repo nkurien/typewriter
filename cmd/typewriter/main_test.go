@@ -74,3 +74,21 @@ func TestStartWorkspaceRuntime(t *testing.T) {
 		t.Errorf("expected error for unsupported workspace mode")
 	}
 }
+
+func TestWithEnvOverride(t *testing.T) {
+	base := []string{"PATH=/usr/bin", "GOPROXY=https://proxy.golang.org", "HOME=/tmp"}
+	got := withEnvOverride(base, "GOPROXY", "direct")
+
+	count := 0
+	for _, kv := range got {
+		if kv == "GOPROXY=direct" {
+			count++
+		}
+		if kv == "GOPROXY=https://proxy.golang.org" {
+			t.Errorf("old GOPROXY value was not replaced: %v", got)
+		}
+	}
+	if count != 1 {
+		t.Errorf("expected exactly one GOPROXY=direct entry, got %v", got)
+	}
+}

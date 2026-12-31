@@ -36,6 +36,18 @@ Make sure Go's bin directory is on your `PATH` (for example in `~/.zshrc` on mac
 export PATH="$HOME/go/bin:$PATH"
 ```
 
+To update an installed binary to the latest version later:
+
+```sh
+typewriter update
+```
+
+To check the installed version:
+
+```sh
+typewriter version
+```
+
 ## Usage
 
 With no config file, `typewriter` opens the current directory and auto-detects whether it is a Hugo site or a plain Markdown folder:
