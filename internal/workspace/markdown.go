@@ -14,15 +14,23 @@ import (
 // MarkdownWorkspace implements Workspace over a standalone folder of Markdown
 // files (for local dated notes or journals outside a Hugo site).
 type MarkdownWorkspace struct {
-	rootDir string
-	now     func() time.Time
+	rootDir  string
+	template string
+	now      func() time.Time
 }
 
 // NewMarkdownWorkspace creates a Workspace storing dated .md files in rootDir.
 func NewMarkdownWorkspace(rootDir string) *MarkdownWorkspace {
+	return NewMarkdownWorkspaceWithTemplate(rootDir, "")
+}
+
+// NewMarkdownWorkspaceWithTemplate creates a MarkdownWorkspace that seeds new
+// entries with template (falling back to .typewriter-template.md in rootDir).
+func NewMarkdownWorkspaceWithTemplate(rootDir, template string) *MarkdownWorkspace {
 	return &MarkdownWorkspace{
-		rootDir: rootDir,
-		now:     time.Now,
+		rootDir:  rootDir,
+		template: template,
+		now:      time.Now,
 	}
 }
 
@@ -113,7 +121,8 @@ func (w *MarkdownWorkspace) Create(_ context.Context, title string) (Post, error
 		return Post{}, err
 	}
 
-	content := FormatDocument(fmYAML, "")
+	body := resolveBodyTemplate(w.rootDir, w.template)
+	content := FormatDocument(fmYAML, body)
 	filePath := filepath.Join(w.rootDir, slug+".md")
 	if err := writeFileAtomic(filePath, []byte(content)); err != nil {
 		return Post{}, err

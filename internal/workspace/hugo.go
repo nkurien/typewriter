@@ -20,6 +20,7 @@ type HugoWorkspace struct {
 	contentDir string
 	postsDir   string
 	urlPrefix  string
+	template   string
 	now        func() time.Time
 }
 
@@ -52,6 +53,11 @@ func NewHugoWorkspaceWithOptions(siteDir, contentDir, urlPrefix string) *HugoWor
 // ContentDir returns the configured relative content directory (e.g. "content/posts").
 func (w *HugoWorkspace) ContentDir() string {
 	return w.contentDir
+}
+
+// SetTemplate configures an optional starter body template for newly created posts.
+func (w *HugoWorkspace) SetTemplate(tmpl string) {
+	w.template = tmpl
 }
 
 // SiteDir returns the configured Hugo site root directory.
@@ -162,7 +168,8 @@ func (w *HugoWorkspace) Create(_ context.Context, title string) (Post, error) {
 		return Post{}, err
 	}
 
-	content := FormatDocument(fmYAML, "")
+	body := resolveBodyTemplate(w.siteDir, w.template)
+	content := FormatDocument(fmYAML, body)
 	filePath := filepath.Join(w.postsDir, slug+".md")
 	if err := writeFileAtomic(filePath, []byte(content)); err != nil {
 		return Post{}, err

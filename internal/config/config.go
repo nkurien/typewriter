@@ -26,6 +26,7 @@ type WorkspaceConfig struct {
 	Path       string `yaml:"path"`
 	ContentDir string `yaml:"content_dir,omitempty"`
 	URLPrefix  string `yaml:"url_prefix,omitempty"`
+	Template   string `yaml:"template,omitempty"`
 }
 
 // Config is the top-level ~/.config/typewriter/config.yaml schema.

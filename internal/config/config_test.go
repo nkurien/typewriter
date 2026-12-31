@@ -61,6 +61,9 @@ workspaces:
   - name: journal
     mode: markdown
     path: /tmp/journal
+    template: |
+      yesterday - 
+      today - 
 `
 	if err := os.WriteFile(cfgPath, []byte(yamlContent), 0o644); err != nil {
 		t.Fatalf("write temp config: %v", err)
@@ -95,6 +98,9 @@ workspaces:
 	}
 	if journal.Mode != ModeMarkdown || journal.Path != "/tmp/journal" {
 		t.Errorf("unexpected journal workspace: %+v", journal)
+	}
+	if journal.Template != "yesterday - \ntoday - \n" {
+		t.Errorf("journal.Template = %q, want %q", journal.Template, "yesterday - \ntoday - \n")
 	}
 
 	override, err := cfg.ResolveWorkspace("journal", "/tmp/custom-site", "")

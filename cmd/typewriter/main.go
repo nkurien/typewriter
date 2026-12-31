@@ -163,12 +163,14 @@ func startWorkspaceRuntime(ctx context.Context, wc config.WorkspaceConfig, logge
 		if err != nil {
 			return nil, err
 		}
+		store := workspace.NewHugoWorkspaceWithOptions(wc.Path, wc.ContentDir, wc.URLPrefix)
+		store.SetTemplate(wc.Template)
 		return &server.Runtime{
 			Name:      wc.Name,
 			Mode:      wc.Mode,
 			Path:      wc.Path,
 			URLPrefix: wc.URLPrefix,
-			Store:     workspace.NewHugoWorkspaceWithOptions(wc.Path, wc.ContentDir, wc.URLPrefix),
+			Store:     store,
 			Renderer:  hugoSrv,
 			CloseFn:   hugoSrv.Close,
 		}, nil
@@ -178,7 +180,7 @@ func startWorkspaceRuntime(ctx context.Context, wc config.WorkspaceConfig, logge
 			return nil, fmt.Errorf("prepare markdown directory %q: %w", wc.Path, err)
 		}
 		logger.Info("opening markdown workspace", "workspace", wc.Name, "path", wc.Path)
-		store := workspace.NewMarkdownWorkspace(wc.Path)
+		store := workspace.NewMarkdownWorkspaceWithTemplate(wc.Path, wc.Template)
 		renderer := markdown.NewRenderer(store, wc.Path)
 		return &server.Runtime{
 			Name:     wc.Name,

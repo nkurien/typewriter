@@ -71,6 +71,52 @@ func TestMarkdownWorkspaceDatedFilesAndPlainNotes(t *testing.T) {
 	}
 }
 
+func TestMarkdownWorkspaceTemplatesConfigAndDotfile(t *testing.T) {
+	ctx := context.Background()
+	fixedNow := func() time.Time { return time.Date(2026, 12, 31, 9, 0, 0, 0, time.UTC) }
+
+	// 1. Auto-discovered .typewriter-template.md inside the workspace folder.
+	dotDir := t.TempDir()
+	dotTemplate := "yesterday - \ntoday - \n"
+	if err := os.WriteFile(filepath.Join(dotDir, TemplateFilename), []byte(dotTemplate), 0o644); err != nil {
+		t.Fatalf("write dotfile template: %v", err)
+	}
+
+	wsDot := NewMarkdownWorkspace(dotDir)
+	wsDot.now = fixedNow
+	entry, err := wsDot.Create(ctx, "")
+	if err != nil {
+		t.Fatalf("Create() with dotfile template error: %v", err)
+	}
+	if entry.Slug != "2026-12-31" {
+		t.Errorf("Slug = %q, want 2026-12-31", entry.Slug)
+	}
+	if entry.Body != dotTemplate {
+		t.Errorf("Body = %q, want %q", entry.Body, dotTemplate)
+	}
+
+	// Ensure .typewriter-template.md is hidden from List().
+	list, err := wsDot.List(ctx)
+	if err != nil {
+		t.Fatalf("List() error: %v", err)
+	}
+	if len(list) != 1 || list[0].Slug != "2026-12-31" {
+		t.Errorf("List() unexpectedly included template dotfile: %+v", list)
+	}
+
+	// 2. Explicit config template takes precedence over dotfile.
+	inlineTmpl := "yesterday -\ntoday -\nblockers -\n"
+	wsCfg := NewMarkdownWorkspaceWithTemplate(dotDir, inlineTmpl)
+	wsCfg.now = fixedNow
+	entry2, err := wsCfg.Create(ctx, "Standup")
+	if err != nil {
+		t.Fatalf("Create() with inline template error: %v", err)
+	}
+	if entry2.Slug != "2026-12-31-standup" || entry2.Body != inlineTmpl {
+		t.Errorf("unexpected inline template entry: slug=%q body=%q", entry2.Slug, entry2.Body)
+	}
+}
+
 func TestHugoWorkspaceSaveAssetFlatAndBundle(t *testing.T) {
 	ctx := context.Background()
 	siteDir := t.TempDir()
